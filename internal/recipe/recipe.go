@@ -71,7 +71,7 @@ var requiredArgsGN = [][2]string{
 	{"enable_openxr", "false"},
 	{"enable_cardboard", "false"},
 	{"enable_remoting", "false"},
-	{"safe_browsing_mode", "0"},
+	{"safe_browsing_mode", "2"},
 }
 
 func ResolveLatestStable(data []byte, arches []string) ([]BuildMatrixEntry, error) {

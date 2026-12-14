@@ -57,7 +57,7 @@ enable_arcore = false
 enable_openxr = false
 enable_cardboard = false
 enable_remoting = false
-safe_browsing_mode = 0
+safe_browsing_mode = 2
 EOF
 `)
 	args, err := ExtractArgsGN(script)

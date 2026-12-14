@@ -68,3 +68,9 @@ When linking `./libchrome.so` under `safe_browsing_mode = 0` on Android, `mold` 
 - `chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.cc` and `password_protection/password_reuse_dialog_view_android.cc` call methods on `SuspiciousSiteControllerAndroid` and `PasswordReuseControllerAndroid`, which are only compiled when `safe_browsing_mode == 2`.
 
 `patches/14-safe-browsing-disabled-chrome-link.patch` adds `//components/safe_browsing:buildflags` to those four targets and guards the five call sites on `BUILDFLAG(SAFE_BROWSING_DB_REMOTE)` / `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`.
+
+## 15. Switch to Android default `safe_browsing_mode = 2` and drop `safe_browsing_mode = 0` patches (2026-12-14)
+
+Supersedes Decision 2 (`safe_browsing_mode = 0` requirement only) and Decisions 7, 8, 9, 10, 11, 12, 13 (Safe Browsing WebView guards only), and 14.
+
+Upstream Chromium on Android assumes `safe_browsing_mode = 2` (`SAFE_BROWSING_DB_REMOTE`) across notifications, enterprise connectors, interstitials, downloads, password reuse, component updater, and WebView, requiring eight maintenance-heavy source patches when `safe_browsing_mode = 0`. Unlike desktop `safe_browsing_mode = 1`, `safe_browsing_mode = 2` does not download local Safe Browsing hash databases (`SAFE_BROWSING_DB_LOCAL` is `false`), and in unbranded Chromium `SafeBrowsingApiBridge`'s GMS handler remains `null` (`NOT_AVAILABLE`) with no background Google network traffic (microG's `SafetyNetClientService.lookupUri` is likewise a no-op stub). Switching `args.gn` and `internal/recipe` to `safe_browsing_mode = 2` removes those eight Safe Browsing patches while keeping the Skia Android NDK `libicu` linker fix from Decision 13 as `patches/06-skia-android-ndk-icu-link.patch`.

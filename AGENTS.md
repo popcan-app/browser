@@ -10,7 +10,7 @@ Status: repository structure, recipe checker (`browserctl`), build scripts, hard
 
 - `cmd/browserctl`: CLI composition root checking recipe invariants locally (`check-recipe`) and against upstream Chromium tags (`verify-upstream`)
 - `internal/recipe`: pure parsers and validators for ChromiumDash metadata, `args.gn`, and unified diff patches
-- `patches/`: ordered Chromium source patches (`01-*.patch` .. `14-*.patch`) applied on top of clean upstream release tags
+- `patches/`: ordered Chromium source patches (`01-*.patch` .. `06-*.patch`) applied on top of clean upstream release tags
 - `scripts/`: Android Chromium fetch, patch, build, package, and signing scripts; `check-cla.sh`, `check-fast.sh`, `fuzz.sh`, and `siblings-refs.sh` are synced from formula
 - `docs/`: repository documents (`RULES.md`, `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `QUESTIONS.md`)
 
@@ -27,4 +27,4 @@ Go module `github.com/popcan-app/browser`.
 
 - Untrusted input (SEC-2): ChromiumDash release metadata JSON, `args.gn` files, and unified diff patch files parsed by `internal/recipe` are treated as untrusted byte slices with bounded readers and fuzz targets (`FuzzResolveLatestStable`, `FuzzValidateArgsGN`, `FuzzValidatePatchSet`).
 - Patches in `patches/` must apply cleanly (`git apply --check`) against the pinned upstream Chromium tag without hunk fuzz or path traversal.
-- Web-compatibility and size invariants checked by `internal/recipe` (`default_min_sdk_version = 36`, `enable_dav1d_decoder = true`, `proprietary_codecs = true`, `exclude_unwind_tables = true`, `enable_libaom = false`, `enable_pdf = false`, `enable_printing = false`, `enable_vr = false`, `safe_browsing_mode = 0`) may not be relaxed without recording a superseding decision in `docs/DECISIONS.md`.
+- Web-compatibility and size invariants checked by `internal/recipe` (`default_min_sdk_version = 36`, `enable_dav1d_decoder = true`, `proprietary_codecs = true`, `exclude_unwind_tables = true`, `enable_libaom = false`, `enable_pdf = false`, `enable_printing = false`, `enable_vr = false`, `safe_browsing_mode = 2`) may not be relaxed without recording a superseding decision in `docs/DECISIONS.md`.

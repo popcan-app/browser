@@ -47,7 +47,7 @@ enable_arcore = false
 enable_openxr = false
 enable_cardboard = false
 enable_remoting = false
-safe_browsing_mode = 0
+safe_browsing_mode = 2
 EOF
   if [[ -n ${SCCACHE_BUCKET:-}${SCCACHE_DIR:-} ]] && command -v sccache >/dev/null; then
     echo 'cc_wrapper = "sccache"' >>"$out/args.gn"
