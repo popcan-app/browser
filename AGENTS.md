@@ -10,7 +10,7 @@ Status: repository structure, recipe checker (`browserctl`), build scripts, hard
 
 - `cmd/browserctl`: CLI composition root checking recipe invariants locally (`check-recipe`) and against upstream Chromium tags (`verify-upstream`)
 - `internal/recipe`: pure parsers and validators for ChromiumDash metadata, `args.gn`, and unified diff patches
-- `patches/`: ordered Chromium source patches (`01-*.patch` .. `10-*.patch`) applied on top of clean upstream release tags
+- `patches/`: ordered Chromium source patches (`01-*.patch` .. `11-*.patch`) applied on top of clean upstream release tags
 - `scripts/`: Android Chromium fetch, patch, build, package, and signing scripts; `check-cla.sh`, `check-fast.sh`, `fuzz.sh`, and `siblings-refs.sh` are synced from formula
 - `docs/`: repository documents (`RULES.md`, `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `QUESTIONS.md`)
 

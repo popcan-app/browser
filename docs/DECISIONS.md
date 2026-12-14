@@ -48,3 +48,7 @@ Upstream `chrome/browser/glic/host/glic_web_client_handler.cc` accesses `g_brows
 ## 11. Guard interstitial Safe Browsing prefs and settings helpers behind `SAFE_BROWSING_AVAILABLE` (2026-12-14)
 
 Upstream `chrome/browser/interstitials/` references `prefs::kSafeBrowsingProceedAnywayDisabled`, `SafeBrowsingNavigationObserverManagerFactory`, `safe_browsing::ShowSafeBrowsingSettings`, and `safe_browsing::ShowAdvancedProtectionSettings` without checking `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`, which fails to compile or link when `safe_browsing_mode = 0` on Android. `patches/10-safe-browsing-disabled-interstitials.patch` gates those calls behind `BUILDFLAG(SAFE_BROWSING_AVAILABLE)` and defaults `proceed_anyway_disabled` to `false` when Safe Browsing is disabled.
+
+## 12. Guard download obfuscation deep-scan check behind `SAFE_BROWSING_DOWNLOAD_PROTECTION` (2026-12-14)
+
+Upstream `chrome/browser/download/chrome_download_manager_delegate.cc` calls `safe_browsing::ShouldUploadBinaryForDeepScanning(item)` inside `ShouldObfuscateDownload()` under `#if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)`, even though `ShouldUploadBinaryForDeepScanning` is only declared when `BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)` is true (`safe_browsing_mode != 0`). `patches/11-safe-browsing-disabled-download.patch` gates that body with `BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)` and returns `false` when Safe Browsing download protection is disabled.
