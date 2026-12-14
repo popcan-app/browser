@@ -1,0 +1,24 @@
+diff --git a/components/safe_browsing/core/browser/web_ui/web_ui_info_singleton.h b/components/safe_browsing/core/browser/web_ui/web_ui_info_singleton.h
+--- a/components/safe_browsing/core/browser/web_ui/web_ui_info_singleton.h
++++ b/components/safe_browsing/core/browser/web_ui/web_ui_info_singleton.h
+@@ -202,6 +202,20 @@ class WebUIInfoSingleton : public RealTimeUrlLookupServiceBase::WebUIDelegate,
+ 
+   // Clear the list of deep scan requests and responses.
+   void ClearDeepScans();
++#else
++  void AddToDeepScanRequests(
++      bool,
++      const std::string&,
++      const std::string&,
++      const std::string&,
++      const enterprise_connectors::ContentAnalysisRequest&) {}
++  void AddHeadersToDeepScanRequests(const std::string&,
++                                    const net::HttpRequestHeaders&) {}
++  void AddToDeepScanResponses(
++      const std::string&,
++      const std::string&,
++      const enterprise_connectors::ContentAnalysisResponse&) {}
++  void ClearDeepScans() {}
+ #endif  // BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION)
+ 
+ #if BUILDFLAG(SAFE_BROWSING_DOWNLOAD_PROTECTION) && !BUILDFLAG(IS_ANDROID)
