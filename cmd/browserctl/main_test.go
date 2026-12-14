@@ -32,6 +32,7 @@ func TestCheckRecipe(t *testing.T) {
 		"chrome/browser/enterprise/connectors/analysis/files_request_handler.cc",
 		"chrome/browser/enterprise/connectors/referrer_cache_utils.cc",
 		"chrome/browser/enterprise/connectors/analysis/content_analysis_info.cc",
+		"chrome/browser/glic/host/glic_web_client_handler.cc",
 	} {
 		if !slices.Contains(files, want) {
 			t.Fatalf("patched files %v missing %q", files, want)

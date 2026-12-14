@@ -40,3 +40,7 @@ Upstream `chrome/browser/notifications/` assumes `is_android` implies `safe_brow
 ## 9. Guard Enterprise Connectors Safe Browsing lookups behind `SAFE_BROWSING_AVAILABLE` (2026-12-14)
 
 Upstream `chrome/browser/enterprise/BUILD.gn` compiles `content_analysis_delegate.cc`, `files_request_handler.cc`, `referrer_cache_utils.cc`, and `content_analysis_info.cc` unconditionally on Android (`if (enterprise_cloud_content_analysis || is_android)`), while `GetBinaryUploadServiceForConnector`, `SafeBrowsingNavigationObserverManagerFactory`, `safe_browsing::FileAnalysisRequest`, and `GetOrIdentifyReferrerChainForEnterprise` are omitted or guarded when `safe_browsing_mode == 0`. `patches/08-safe-browsing-disabled-enterprise.patch` gates those calls behind `BUILDFLAG(SAFE_BROWSING_AVAILABLE)` and returns `nullptr` or an empty `ReferrerChain` when Safe Browsing is disabled.
+
+## 10. Guard Glic counter-abuse Safe Browsing interstitial behind `SAFE_BROWSING_AVAILABLE` (2026-12-14)
+
+Upstream `chrome/browser/glic/host/glic_web_client_handler.cc` accesses `g_browser_process->safe_browsing_service()` inside `ProcessCounterAbuseVerdict()` without checking `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`, even though `BrowserProcess::safe_browsing_service()` is only declared when `BUILDFLAG(SAFE_BROWSING_AVAILABLE)` is true (`safe_browsing_mode != 0`). `patches/09-safe-browsing-disabled-glic.patch` gates that interstitial lookup behind `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`.
