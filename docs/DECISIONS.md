@@ -58,3 +58,13 @@ Upstream `chrome/browser/download/chrome_download_manager_delegate.cc` calls `sa
 When linking `./libwebviewchromium.so` under `default_min_sdk_version = 36` and `safe_browsing_mode = 0`, `mold` fails on six undefined symbols:
 - `SkFontMgr_android_ndk.cpp` calls `::u_strFromUTF8`, `::u_strFoldCase`, and `::u_strToUTF8` directly whenever `__ANDROID_API__ >= __ANDROID_API_S__` (31), but `skia/BUILD.gn` does not pass `libs = [ "icu" ]` to link Android NDK `libicu.so`. `patches/12-skia-android-ndk-icu-link.patch` adds `libs = [ "icu" ]` under `if (is_android)`.
 - `components/safe_browsing/android/remote_database_manager.cc` calls `RealTimeUrlChecksAllowlist` even though `components/safe_browsing/android/BUILD.gn` only links `:real_time_url_checks_allowlist` when `safe_browsing_mode == 2`, and `android_webview/renderer/aw_url_loader_throttle_provider.cc` instantiates `safe_browsing::RendererURLLoaderThrottle` even though `RendererURLLoaderThrottle` is only compiled when `SAFE_BROWSING_AVAILABLE` is true. `patches/13-safe-browsing-disabled-webview-link.patch` adds `//components/safe_browsing:buildflags` and gates those two call sites on `BUILDFLAG(SAFE_BROWSING_DB_REMOTE)` and `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`.
+
+## 14. Guard Chrome Android Safe Browsing linker targets behind buildflags (2026-12-14)
+
+When linking `./libchrome.so` under `safe_browsing_mode = 0` on Android, `mold` fails on 11 undefined symbols across 5 call sites whose targets are only compiled when `SAFE_BROWSING_AVAILABLE` or `SAFE_BROWSING_DB_REMOTE` (`safe_browsing_mode == 2`) is enabled:
+- `chrome/browser/component_updater/registration.cc` unconditionally calls `RegisterRealTimeUrlChecksAllowlistComponent()`, which is only compiled when `safe_browsing_mode == 2`.
+- `chrome/browser/safe_browsing/android/safe_browsing_bridge.cc` calls `safe_browsing::FileTypePolicies`, which is only linked when `safe_browsing_mode != 0`.
+- `chrome/browser/password_manager/android/all_passwords_bottom_sheet_controller.cc` references `ChromePasswordReuseDetectionManagerClient::FromWebContents()`, which is only compiled when `SAFE_BROWSING_AVAILABLE` is true.
+- `chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.cc` and `password_protection/password_reuse_dialog_view_android.cc` call methods on `SuspiciousSiteControllerAndroid` and `PasswordReuseControllerAndroid`, which are only compiled when `safe_browsing_mode == 2`.
+
+`patches/14-safe-browsing-disabled-chrome-link.patch` adds `//components/safe_browsing:buildflags` to those four targets and guards the five call sites on `BUILDFLAG(SAFE_BROWSING_DB_REMOTE)` / `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`.

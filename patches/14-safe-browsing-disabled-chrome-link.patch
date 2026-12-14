@@ -1,0 +1,251 @@
+diff --git a/chrome/browser/component_updater/BUILD.gn b/chrome/browser/component_updater/BUILD.gn
+--- a/chrome/browser/component_updater/BUILD.gn
++++ b/chrome/browser/component_updater/BUILD.gn
+@@ -175,6 +175,7 @@ source_set("impl") {
+     "//components/passage_embeddings/core",
+     "//components/permissions",
+     "//components/private_verification_tokens/common:private_verification_tokens_issuer_config",
++    "//components/safe_browsing:buildflags",
+     "//components/safe_browsing/core/common:features",
+     "//components/search",
+     "//components/security_interstitials/content:security_interstitial_page",
+diff --git a/chrome/browser/component_updater/registration.cc b/chrome/browser/component_updater/registration.cc
+--- a/chrome/browser/component_updater/registration.cc
++++ b/chrome/browser/component_updater/registration.cc
+@@ -42,6 +42,7 @@
+ #include "components/component_updater/installer_policies/safety_tips_component_installer.h"
+ #include "components/on_device_translation/buildflags/buildflags.h"
+ #include "components/prefs/pref_service.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/core/common/features.h"
+ #include "device/vr/buildflags/buildflags.h"
+ #include "extensions/buildflags/buildflags.h"
+@@ -61,7 +62,9 @@
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+ #if BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+ #include "chrome/browser/component_updater/real_time_url_checks_allowlist_component_installer.h"
++#endif  // BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+ #else
+ #include "chrome/browser/component_updater/screen_ai_component_installer.h"
+ #endif  // BUILDFLAG(IS_ANDROID)
+@@ -195,9 +198,9 @@ void RegisterComponentsForUpdate() {
+   RegisterZxcvbnDataComponent(cus);
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+-#if BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_ANDROID) && BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   RegisterRealTimeUrlChecksAllowlistComponent(cus);
+-#endif  // BUIDLFLAG(IS_ANDROID)
++#endif  // BUILDFLAG(IS_ANDROID) && BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+ 
+ #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_CHROMEOS)
+   ManageScreenAIComponentRegistration(cus, g_browser_process->local_state());
+diff --git a/chrome/browser/safe_browsing/android/BUILD.gn b/chrome/browser/safe_browsing/android/BUILD.gn
+--- a/chrome/browser/safe_browsing/android/BUILD.gn
++++ b/chrome/browser/safe_browsing/android/BUILD.gn
+@@ -24,6 +24,7 @@ source_set("android") {
+     "//components/password_manager/core/browser/leak_detection",
+     "//components/password_manager/core/common",
+     "//components/prefs",
++    "//components/safe_browsing:buildflags",
+     "//components/safe_browsing/content/browser:safe_browsing_service",
+     "//components/safe_browsing/core/common:safe_browsing_prefs",
+     "//components/safe_browsing/core/common/hashprefix_realtime:hash_realtime_utils",
+diff --git a/chrome/browser/safe_browsing/android/safe_browsing_bridge.cc b/chrome/browser/safe_browsing/android/safe_browsing_bridge.cc
+--- a/chrome/browser/safe_browsing/android/safe_browsing_bridge.cc
++++ b/chrome/browser/safe_browsing/android/safe_browsing_bridge.cc
+@@ -13,8 +13,11 @@
+ #include "chrome/browser/signin/identity_manager_factory.h"  // nogncheck
+ #include "components/password_manager/core/common/password_manager_pref_names.h"
+ #include "components/prefs/pref_service.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/content/browser/safe_browsing_service_interface.h"
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+ #include "components/safe_browsing/content/common/file_type_policies/file_type_policies.h"
++#endif
+ #include "components/safe_browsing/core/common/hashprefix_realtime/hash_realtime_utils.h"
+ #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+ #include "content/public/browser/web_contents.h"
+@@ -25,8 +28,12 @@
+ namespace safe_browsing {
+ 
+ static int32_t JNI_SafeBrowsingBridge_UmaValueForFile(const std::string& path) {
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   return safe_browsing::FileTypePolicies::GetInstance()->UmaValueForFile(
+       base::FilePath(path));
++#else
++  return 0;
++#endif
+ }
+ 
+ static bool JNI_SafeBrowsingBridge_GetSafeBrowsingExtendedReportingEnabled(
+diff --git a/chrome/browser/password_manager/BUILD.gn b/chrome/browser/password_manager/BUILD.gn
+--- a/chrome/browser/password_manager/BUILD.gn
++++ b/chrome/browser/password_manager/BUILD.gn
+@@ -195,6 +195,7 @@ source_set("impl") {
+     "//components/policy/core/browser",
+     "//components/prefs",
+     "//components/profile_metrics",
++    "//components/safe_browsing:buildflags",
+     "//components/safe_browsing/core/common:features",
+     "//components/sessions",
+     "//components/signin/public/identity_manager",
+diff --git a/chrome/browser/password_manager/android/all_passwords_bottom_sheet_controller.cc b/chrome/browser/password_manager/android/all_passwords_bottom_sheet_controller.cc
+--- a/chrome/browser/password_manager/android/all_passwords_bottom_sheet_controller.cc
++++ b/chrome/browser/password_manager/android/all_passwords_bottom_sheet_controller.cc
+@@ -23,6 +23,7 @@
+ #include "components/password_manager/core/browser/password_manager_metrics_util.h"
+ #include "components/password_manager/core/browser/password_store/password_form_converters.h"
+ #include "components/password_manager/core/browser/password_store/password_store_interface.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+@@ -80,8 +81,10 @@ AllPasswordsBottomSheetController::AllPasswordsBottomSheetController(
+   driver_ = driver->AsWeakPtr();
+   frame_origin_ = driver_->GetLastCommittedOrigin();
+   client_ = ChromePasswordManagerClient::FromWebContents(web_contents_);
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   password_reuse_detection_manager_client_ =
+       ChromePasswordReuseDetectionManagerClient::FromWebContents(web_contents_);
++#endif
+ }
+ 
+ AllPasswordsBottomSheetController::~AllPasswordsBottomSheetController() {
+@@ -224,7 +227,9 @@ void AllPasswordsBottomSheetController::FillPassword(
+     return;
+   }
+   driver_->FillIntoFocusedField(true, password);
+-  password_reuse_detection_manager_client_->OnPasswordSelected(password);
++  if (password_reuse_detection_manager_client_) {
++    password_reuse_detection_manager_client_->OnPasswordSelected(password);
++  }
+ }
+ 
+ void AllPasswordsBottomSheetController::OnResultFromAllStoresReceived(
+diff --git a/chrome/browser/ui/android/safe_browsing/BUILD.gn b/chrome/browser/ui/android/safe_browsing/BUILD.gn
+--- a/chrome/browser/ui/android/safe_browsing/BUILD.gn
++++ b/chrome/browser/ui/android/safe_browsing/BUILD.gn
+@@ -21,6 +21,7 @@ source_set("safe_browsing") {
+     "//base",
+     "//chrome/android:chrome_jni_headers",
+     "//chrome/browser/safe_browsing/android",
++    "//components/safe_browsing:buildflags",
+     "//ui/android",
+   ]
+ }
+diff --git a/chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.cc b/chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.cc
+--- a/chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.cc
++++ b/chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.cc
+@@ -11,6 +11,7 @@
+ #include "base/android/jni_string.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/safe_browsing/android/suspicious_site_controller_android.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "third_party/jni_zero/jni_zero.h"
+ #include "ui/android/window_android.h"
+ 
+@@ -29,6 +30,7 @@ SuspiciousSiteDialogViewAndroid::~SuspiciousSiteDialogViewAndroid() {
+ }
+ 
+ void SuspiciousSiteDialogViewAndroid::Show(ui::WindowAndroid& window_android) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   JNIEnv* env = base::android::AttachCurrentThread();
+   java_object_.Reset(Java_SafeBrowsingSuspiciousSiteDialogBridge_create(
+       env, window_android.GetJavaObject(), jni_zero::MakeRaw(this)));
+@@ -37,33 +39,46 @@ void SuspiciousSiteDialogViewAndroid::Show(ui::WindowAndroid& window_android) {
+       env, java_object_, controller_->GetTitle(),
+       controller_->GetWarningDetailText(), controller_->GetPrimaryButtonText(),
+       controller_->GetSecondaryButtonText());
++#else
++  (void)controller_;
++#endif
+ }
+ 
+ void SuspiciousSiteDialogViewAndroid::ContinueAnyway(JNIEnv* env) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   controller_->OnContinueButtonClicked();
++#endif
+ }
+ 
+ void SuspiciousSiteDialogViewAndroid::GoBack(JNIEnv* env) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   controller_->HandleBackNavigation(
+       safe_browsing::SuspiciousSiteWarningUserInteraction::kBackToSafetyButton);
++#endif
+ }
+ 
+ void SuspiciousSiteDialogViewAndroid::OnLearnMoreClicked(JNIEnv* env) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   controller_->OnHelpCenterLinkClicked();
++#endif
+ }
+ 
+ void SuspiciousSiteDialogViewAndroid::Close(
+     JNIEnv* env,
+     ui::ModalDialogWrapper::DismissalCause dismissalCause) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   controller_->CloseDialog(dismissalCause);
++#endif
+ }
+ 
+ static void
+ JNI_SafeBrowsingSuspiciousSiteDialogBridge_CreateControllerForTesting(  // IN-TEST
+     JNIEnv* env,
+     content::WebContents* web_contents) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   safe_browsing::SuspiciousSiteControllerAndroid::CreateForWebContents(
+       web_contents);
++#endif
+ }
+ 
+ }  // namespace safe_browsing
+diff --git a/chrome/browser/ui/android/safe_browsing/password_protection/password_reuse_dialog_view_android.cc b/chrome/browser/ui/android/safe_browsing/password_protection/password_reuse_dialog_view_android.cc
+--- a/chrome/browser/ui/android/safe_browsing/password_protection/password_reuse_dialog_view_android.cc
++++ b/chrome/browser/ui/android/safe_browsing/password_protection/password_reuse_dialog_view_android.cc
+@@ -11,6 +11,7 @@
+ #include "base/android/jni_string.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/safe_browsing/android/password_protection/password_reuse_controller_android.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "third_party/jni_zero/jni_zero.h"
+ #include "ui/android/window_android.h"
+ 
+@@ -29,6 +30,7 @@ PasswordReuseDialogViewAndroid::~PasswordReuseDialogViewAndroid() {
+ }
+ 
+ void PasswordReuseDialogViewAndroid::Show(ui::WindowAndroid* window_android) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   JNIEnv* env = base::android::AttachCurrentThread();
+   java_object_.Reset(Java_SafeBrowsingPasswordReuseDialogBridge_create(
+       env, window_android->GetJavaObject(), jni_zero::MakeRaw(this)));
+@@ -39,18 +41,27 @@ void PasswordReuseDialogViewAndroid::Show(ui::WindowAndroid* window_android) {
+       env, java_object_, controller_->GetTitle(), warning_detail_text,
+       controller_->GetPrimaryButtonText(),
+       controller_->GetSecondaryButtonText());
++#else
++  (void)controller_;
++#endif
+ }
+ 
+ void PasswordReuseDialogViewAndroid::CheckPasswords(JNIEnv* env) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   controller_->ShowCheckPasswords();
++#endif
+ }
+ 
+ void PasswordReuseDialogViewAndroid::Ignore(JNIEnv* env) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   controller_->IgnoreDialog();
++#endif
+ }
+ 
+ void PasswordReuseDialogViewAndroid::Close(JNIEnv* env) {
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   controller_->CloseDialog();
++#endif
+ }
+ 
+ }  // namespace safe_browsing

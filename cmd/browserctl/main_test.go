@@ -41,6 +41,15 @@ func TestCheckRecipe(t *testing.T) {
 		"components/safe_browsing/android/remote_database_manager.cc",
 		"android_webview/renderer/BUILD.gn",
 		"android_webview/renderer/aw_url_loader_throttle_provider.cc",
+		"chrome/browser/component_updater/BUILD.gn",
+		"chrome/browser/component_updater/registration.cc",
+		"chrome/browser/safe_browsing/android/BUILD.gn",
+		"chrome/browser/safe_browsing/android/safe_browsing_bridge.cc",
+		"chrome/browser/password_manager/BUILD.gn",
+		"chrome/browser/password_manager/android/all_passwords_bottom_sheet_controller.cc",
+		"chrome/browser/ui/android/safe_browsing/BUILD.gn",
+		"chrome/browser/ui/android/safe_browsing/suspicious_site_dialog_view_android.cc",
+		"chrome/browser/ui/android/safe_browsing/password_protection/password_reuse_dialog_view_android.cc",
 	} {
 		if !slices.Contains(files, want) {
 			t.Fatalf("patched files %v missing %q", files, want)
