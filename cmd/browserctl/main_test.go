@@ -23,8 +23,14 @@ func TestCheckRecipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "components/safe_browsing/core/browser/web_ui/web_ui_info_singleton.h"
-	if !slices.Contains(files, want) {
-		t.Fatalf("patched files %v missing %q", files, want)
+	for _, want := range []string{
+		"components/safe_browsing/core/browser/web_ui/web_ui_info_singleton.h",
+		"chrome/browser/notifications/persistent_notification_handler.cc",
+		"chrome/browser/notifications/notification_platform_bridge_android.cc",
+		"chrome/browser/notifications/platform_notification_service_impl.cc",
+	} {
+		if !slices.Contains(files, want) {
+			t.Fatalf("patched files %v missing %q", files, want)
+		}
 	}
 }
