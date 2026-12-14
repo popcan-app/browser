@@ -53,6 +53,13 @@ EOF
     echo 'cc_wrapper = "sccache"' >>"$out/args.gn"
   fi
   gn gen "$out"
+  [[ -f .popcan-ready ]] && cp .popcan-ready "$out/.popcan-ready"
+elif [[ -f .popcan-ready ]] && { [[ ! -f $out/.popcan-ready ]] || ! cmp -s .popcan-ready "$out/.popcan-ready"; }; then
+  while IFS= read -r f; do
+    [[ -n $f && -e $f ]] && touch -c "$f"
+  done < <(git diff --name-only)
+  gn gen "$out"
+  cp .popcan-ready "$out/.popcan-ready"
 fi
 
 targets=(chrome_public_apk system_webview_64_apk)

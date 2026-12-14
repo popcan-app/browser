@@ -122,7 +122,9 @@ jobs:
           RUNNER_ENV: ${{ runner.environment }}
         run: |
           rm -rf dist notes.md out.tar.zst
-          recipe/scripts/touch-sources.sh
+          if [[ $RUNNER_ENV != self-hosted ]]; then
+            recipe/scripts/touch-sources.sh
+          fi
           if [[ $RUNNER_ENV == self-hosted ]]; then
             limit=0
           else
