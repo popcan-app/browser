@@ -17,6 +17,6 @@ Build and release lightweight, web-compatible **Chromium** and **Android System 
 
 ## Phases
 
-1. Repository scaffold, `Apache-2.0` licensing, `internal/recipe` + `cmd/browserctl` verifier, Chromium 160 patches, and hardened GitHub Actions workflows — done (pending first push and CI APK build).
-2. Integration in `popcan-app/device` (`debug.popcan.hwc.idle` signaling, `popcan-web` `displayId`/`slot`, per-slot `Browser.java` routing, `Web.java` shell WebView detection, and `bump-browser.sh`) — in progress.
-3. Initial GitHub Actions Stable APK build (`160.0.8195.35` or newer) and checksum pinning in `device/versions/16.yaml` — pending push and workflow run.
+1. Repository scaffold, `Apache-2.0` licensing, `internal/recipe` + `cmd/browserctl` verifier, Chromium 160 patches, and hardened GitHub Actions workflows — done.
+2. Integration in `popcan-app/device` (`debug.popcan.hwc.idle` signaling, `popcan-web` `displayId`/`slot`, per-slot `Browser.java` routing, `Web.java` shell WebView detection, and `bump-browser.sh`) and `popcan-app/popcan` (per-slot `browser.open` and `web_navigate` routing) — done.
+3. Initial GitHub Actions Stable APK build (`160.0.8195.35`) and checksum/signer pinning in `device/versions/16.yaml` and `device/build/chromium/fetch.sh` — done.
