@@ -1,0 +1,11 @@
+diff --git a/skia/BUILD.gn b/skia/BUILD.gn
+--- a/skia/BUILD.gn
++++ b/skia/BUILD.gn
+@@ -478,6 +478,7 @@ component("skia") {
+   if (is_android) {
+     # Note that this requires expat.
+     # Note that this requires skia_ports_fontmgr_android_parser_sources.
+     sources += skia_ports_fontmgr_android_ndk_sources
++    libs = [ "icu" ]
+   }
+ 

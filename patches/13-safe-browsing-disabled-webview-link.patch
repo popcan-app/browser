@@ -1,0 +1,89 @@
+diff --git a/components/safe_browsing/android/BUILD.gn b/components/safe_browsing/android/BUILD.gn
+--- a/components/safe_browsing/android/BUILD.gn
++++ b/components/safe_browsing/android/BUILD.gn
+@@ -87,6 +87,7 @@ static_library("remote_database_manager") {
+   deps = [
+     ":safe_browsing_api_handler",
+     "//base",
++    "//components/safe_browsing:buildflags",
+     "//components/safe_browsing/core/browser/db:database_manager",
+     "//components/safe_browsing/core/browser/db:sb_protocol_manager_util",
+     "//components/safe_browsing/core/browser/db:v4_get_hash_protocol_manager",
+diff --git a/components/safe_browsing/android/remote_database_manager.cc b/components/safe_browsing/android/remote_database_manager.cc
+--- a/components/safe_browsing/android/remote_database_manager.cc
++++ b/components/safe_browsing/android/remote_database_manager.cc
+@@ -21,6 +21,7 @@
+ #include "base/timer/elapsed_timer.h"
+ #include "components/safe_browsing/android/real_time_url_checks_allowlist.h"
+ #include "components/safe_browsing/android/safe_browsing_api_handler_bridge.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/core/browser/db/sb_protocol_manager_util.h"
+ #include "components/safe_browsing/core/browser/db/v4_get_hash_protocol_manager.h"
+ #include "components/safe_browsing/core/common/features.h"
+@@ -31,7 +32,9 @@ using content::BrowserThread;
+ using content::BrowserThread;
+ namespace safe_browsing {
+ 
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+ using IsInAllowlistResult = RealTimeUrlChecksAllowlist::IsInAllowlistResult;
++#endif
+ namespace {
+ 
+ constexpr char kCanCheckUrlBaseHistogramName[] = "SB2.RemoteCall.CanCheckUrl";
+@@ -205,12 +208,16 @@ void RemoteSafeBrowsingDatabaseManager::CheckUrlForHighConfidenceAllowlist(
+     return;
+   }
+ 
++#if BUILDFLAG(SAFE_BROWSING_DB_REMOTE)
+   IsInAllowlistResult match_result =
+       RealTimeUrlChecksAllowlist::GetInstance()->IsInAllowlist(url);
+   // Note that if the allowlist is unavailable, we say that is a match.
+   bool is_match = match_result == IsInAllowlistResult::kInAllowlist ||
+                   match_result == IsInAllowlistResult::kAllowlistUnavailable;
++#else
++  bool is_match = true;
++#endif
+   ui_task_runner()->PostTask(
+       FROM_HERE, base::BindOnce(std::move(callback),
+                                 /*url_on_high_confidence_allowlist=*/is_match,
+                                 /*logging_details=*/std::nullopt));
+diff --git a/android_webview/renderer/BUILD.gn b/android_webview/renderer/BUILD.gn
+--- a/android_webview/renderer/BUILD.gn
++++ b/android_webview/renderer/BUILD.gn
+@@ -42,6 +42,7 @@ source_set("renderer") {
+     "//components/origin_matcher",
+     "//components/page_load_metrics/renderer",
+     "//components/resources",
++    "//components/safe_browsing:buildflags",
+     "//components/safe_browsing/content/common:interfaces",
+     "//components/safe_browsing/content/renderer:throttles",
+     "//components/safe_browsing/core/common",
+diff --git a/android_webview/renderer/aw_url_loader_throttle_provider.cc b/android_webview/renderer/aw_url_loader_throttle_provider.cc
+--- a/android_webview/renderer/aw_url_loader_throttle_provider.cc
++++ b/android_webview/renderer/aw_url_loader_throttle_provider.cc
+@@ -9,6 +9,7 @@
+ #include "base/feature_list.h"
+ #include "base/memory/ptr_util.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/content/renderer/renderer_url_loader_throttle.h"
+ #include "components/safe_browsing/core/common/features.h"
+ #include "content/public/common/content_features.h"
+ #include "content/public/renderer/render_thread.h"
+@@ -51,15 +52,17 @@ AwURLLoaderThrottleProvider::CreateThrottles(
+ 
+   // Some throttles have already been added in the browser for frame resources.
+   // Don't add them for frame requests.
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   bool is_frame_resource =
+       blink::IsRequestDestinationFrame(request.destination);
+ 
+   DCHECK(!is_frame_resource ||
+          type_ == blink::URLLoaderThrottleProviderType::kFrame);
+ 
+   if (!is_frame_resource) {
+     throttles.emplace_back(
+         std::make_unique<safe_browsing::RendererURLLoaderThrottle>());
+   }
++#endif
+ 
+   return throttles;

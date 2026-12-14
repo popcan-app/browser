@@ -36,6 +36,11 @@ func TestCheckRecipe(t *testing.T) {
 		"chrome/browser/interstitials/enterprise_util.cc",
 		"chrome/browser/interstitials/chrome_settings_page_helper.cc",
 		"chrome/browser/download/chrome_download_manager_delegate.cc",
+		"skia/BUILD.gn",
+		"components/safe_browsing/android/BUILD.gn",
+		"components/safe_browsing/android/remote_database_manager.cc",
+		"android_webview/renderer/BUILD.gn",
+		"android_webview/renderer/aw_url_loader_throttle_provider.cc",
 	} {
 		if !slices.Contains(files, want) {
 			t.Fatalf("patched files %v missing %q", files, want)
