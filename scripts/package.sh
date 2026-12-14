@@ -19,6 +19,10 @@ webview=$(find "$apks" -maxdepth 1 \( -name 'SystemWebView64.apk' -o -name 'Syst
 [[ -n $webview ]] || { echo "SystemWebView APK not found in $apks" >&2; exit 1; }
 cp "$webview" "$dest/webview-$version-$arch.apk"
 
+if ! command -v java >/dev/null && [[ -x $root/src/third_party/jdk/current/bin/java ]]; then
+  export PATH="$root/src/third_party/jdk/current/bin:$PATH"
+fi
+
 apksigner=$(find "$root/src/third_party/android_sdk" -name apksigner -type f 2>/dev/null | head -1 || true)
 zipalign=$(find "$root/src/third_party/android_sdk" -name zipalign -type f 2>/dev/null | head -1 || true)
 
