@@ -1,0 +1,38 @@
+diff --git a/components/network_session_configurator/browser/network_session_configurator.cc b/components/network_session_configurator/browser/network_session_configurator.cc
+index e4bed94..97d5467 100644
+--- a/components/network_session_configurator/browser/network_session_configurator.cc
++++ b/components/network_session_configurator/browser/network_session_configurator.cc
+@@ -747,7 +747,8 @@ void ParseCommandLineAndFieldTrials(const base::CommandLine& command_line,
+                                     bool is_quic_force_disabled,
+                                     net::HttpNetworkSessionParams* params,
+                                     net::QuicParams* quic_params) {
+-  is_quic_force_disabled |= command_line.HasSwitch(switches::kDisableQuic);
++  is_quic_force_disabled |= command_line.HasSwitch(switches::kDisableQuic) ||
++                            !command_line.HasSwitch(switches::kEnableQuic);
+ 
+   std::string quic_trial_group =
+       base::FieldTrialList::FindFullName(kQuicFieldTrialName);
+diff --git a/content/browser/renderer_host/p2p/socket_dispatcher_host.cc b/content/browser/renderer_host/p2p/socket_dispatcher_host.cc
+index 39677fd..5d9a84a 100644
+--- a/content/browser/renderer_host/p2p/socket_dispatcher_host.cc
++++ b/content/browser/renderer_host/p2p/socket_dispatcher_host.cc
+@@ -8,6 +8,7 @@
+ 
+ #include <algorithm>
+ 
++#include "base/command_line.h"
+ #include "base/containers/heap_array.h"
+ #include "base/functional/bind.h"
+ #include "content/browser/bad_message.h"
+@@ -76,6 +77,11 @@ void P2PSocketDispatcherHost::BindReceiver(
+     net::NetworkAnonymizationKey anonymization_key,
+     const GlobalRenderFrameHostId& render_frame_host_id) {
+   CHECK_EQ(process.GetID(), render_process_id_, base::NotFatalUntil::M153);
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "popcan-allow-webrtc-udp")) {
++    receiver.reset();
++    return;
++  }
+ 
+   mojo::PendingRemote<network::mojom::P2PTrustedSocketManagerClient>
+       trusted_socket_manager_client;

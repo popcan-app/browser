@@ -1,0 +1,67 @@
+diff --git a/net/android/java/src/org/chromium/net/X509Util.java b/net/android/java/src/org/chromium/net/X509Util.java
+index c7a2452..2358cb5 100644
+--- a/net/android/java/src/org/chromium/net/X509Util.java
++++ b/net/android/java/src/org/chromium/net/X509Util.java
+@@ -22,9 +22,13 @@ import org.chromium.build.annotations.NonNull;
+ import org.chromium.build.annotations.NullUnmarked;
+ import org.chromium.build.annotations.Nullable;
+ 
++import java.io.BufferedReader;
+ import java.io.ByteArrayInputStream;
+ import java.io.File;
++import java.io.FileReader;
+ import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.nio.charset.StandardCharsets;
+ import java.security.KeyStore;
+ import java.security.KeyStoreException;
+ import java.security.MessageDigest;
+@@ -466,6 +470,23 @@ public class X509Util {
+                 return new byte[][] {};
+             }
+ 
++            Set<String> popcanSystemAliases = new HashSet<String>();
++            File popcanCaMarker = new File("/dev/.popcan-ca-user");
++            if (popcanCaMarker.isFile()) {
++                try (BufferedReader reader =
++                        new BufferedReader(
++                                new FileReader(popcanCaMarker, StandardCharsets.UTF_8))) {
++                    String line;
++                    while ((line = reader.readLine()) != null) {
++                        if (line.startsWith("user:") && line.length() > 5) {
++                            popcanSystemAliases.add(line.substring(5));
++                        }
++                    }
++                } catch (IOException ignored) {
++                }
++            }
++            Set<ByteBuffer> seenRoots = new HashSet<ByteBuffer>();
++
+             try {
+                 for (Enumeration<String> aliases = systemKeyStore.aliases();
+                         aliases.hasMoreElements(); ) {
+@@ -482,7 +503,11 @@ public class X509Util {
+                     //
+                     // Since there's no perfect way of doing this we go with the simpler and more
+                     // performant one.
+-                    if (alias.startsWith("user:")) {
++                    boolean trusted =
++                            alias.startsWith("user:")
++                                    || (alias.startsWith("system:")
++                                            && popcanSystemAliases.contains(alias.substring(7)));
++                    if (trusted) {
+                         try {
+                             Certificate anchor = systemKeyStore.getCertificate(alias);
+                             if (!(anchor instanceof X509Certificate)) {
+@@ -490,7 +515,10 @@ public class X509Util {
+                                 continue;
+                             }
+                             X509Certificate anchorX509 = (X509Certificate) anchor;
+-                            roots.add(anchorX509.getEncoded());
++                            byte[] encoded = anchorX509.getEncoded();
++                            if (seenRoots.add(ByteBuffer.wrap(encoded))) {
++                                roots.add(encoded);
++                            }
+                         } catch (KeyStoreException e) {
+                             Log.e(TAG, "Error reading cert with alias %s, error: %s", alias, e);
+                         } catch (CertificateEncodingException e) {

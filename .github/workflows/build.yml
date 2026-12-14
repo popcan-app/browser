@@ -1,0 +1,68 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version or "latest"
+        default: latest
+      arches:
+        description: Architectures
+        default: x86_64,arm64
+      runner:
+        description: Runner label
+        default: ""
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions: {}
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      builds: ${{ steps.resolve.outputs.builds }}
+      expected_apks: ${{ steps.resolve.outputs.expected_apks }}
+      runner: ${{ steps.resolve.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: resolve
+        env:
+          TARGET: ${{ inputs.version || 'latest' }}
+          ARCHES: ${{ inputs.arches || 'x86_64,arm64' }}
+          RUNNER: ${{ inputs.runner || vars.BUILD_RUNNER || 'ubuntu-24.04' }}
+        run: |
+          builds=$(scripts/resolve.sh "$TARGET" "$ARCHES")
+          echo "$builds" | jq .
+          expected_apks=$(jq 'length * 2' <<<"$builds")
+          echo "builds=$builds" >>"$GITHUB_OUTPUT"
+          echo "expected_apks=$expected_apks" >>"$GITHUB_OUTPUT"
+          echo "runner=$RUNNER" >>"$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.resolve.outputs.builds) }}
+    name: ${{ matrix.version }} ${{ matrix.arch }}
+    uses: ./.github/workflows/chain.yml
+    secrets: inherit
+    with:
+      version: ${{ matrix.version }}
+      arch: ${{ matrix.arch }}
+      expected_apks: ${{ needs.resolve.outputs.expected_apks }}
+      runner: ${{ needs.resolve.outputs.runner }}

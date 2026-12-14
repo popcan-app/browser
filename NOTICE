@@ -1,0 +1,7 @@
+Popcan's build scripts, patches, and Go verification tooling in this repository
+are licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Built Chromium and Android System WebView APKs distribute Chromium open-source
+code under Chromium's BSD-style license and third-party notices listed at
+chrome://credits and in WebView's licenses view:
+https://chromium.googlesource.com/chromium/src/+/HEAD/LICENSE

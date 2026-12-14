@@ -1,0 +1,22 @@
+# Popcan Browser (Chromium & Android System WebView)
+
+Builds lightweight **Android Stable** releases of **Chromium** (`org.chromium.chrome`) and **Android System WebView** (`com.android.webview`) for `x86_64` and `arm64` (`64-bit`), tuned for multi-agent Popcan Android devices (`github.com/popcan-app/device`).
+
+This repository's scripts, patches, and Go verification tooling are open-source under the Apache License, Version 2.0 ([LICENSE](LICENSE)). The built APKs distribute Chromium open-source code under Chromium's BSD-style license and third-party notices ([NOTICE](NOTICE)).
+
+## Features
+
+- **Latest Android Stable only**: resolves and builds the current Stable tag for `x86_64` and `arm64` via GitHub Actions staged builds (`sccache` + `zstd` artifact handoff).
+- **Android 16-only build configuration (`default_min_sdk_version = 36`)**: targets Android 16 without legacy compatibility shims and removes PDFium/printing, XR/VR/AR, remoting, SafeBrowsing databases, `libaom` AV1 encoder, OpenH264, unwind tables, and debug symbols while preserving BoringSSL TLS 1.3, HTTP/2, `dav1d` AVIF decoding (preserving standard `Accept: image/avif,image/webp,...` content negotiation), and standard Blink `window.RTCPeerConnection` web APIs.
+- **No UDP leaks behind TCP proxies**: drops `P2PSocketDispatcherHost` raw UDP/STUN/TURN sockets and disables UDP QUIC races by default while keeping TLS/HTTP2 intact.
+- **Shell-accessible WebView DevTools on `ro.build.type=user`**: keeps `@webview_devtools_remote_<pid>` available to `uid 0` (`root`) and `uid 2000` (`shell`, `popcan-web`) without `userdebug`, while rejecting same-UID probes when `setWebContentsDebuggingEnabled(false)` is set.
+- **Dynamic FPS cap & Zero-Render Idle**: caps software compositor rasterization (`debug.popcan.browser.fps`, default `15`) and honors `debug.popcan.hwc.idle=1` with `animate_only` BeginFrames so JavaScript (`document.visibilityState === "visible"` and low-rate `requestAnimationFrame`) keeps running while GPU/SwiftShader swaps pause until display wake.
+- **Per-window persistent disk profile & DevTools display metadata**: maps `app.popcan.browser.SLOT` extras to isolated `popcan_slot_<slot>` profiles sharing Browser/GPU processes, and exports `displayId` and `slot` in DevTools target descriptions.
+- **System CA trust across clone users**: includes certificates staged in `/dev/.popcan-ca-user` (`system:` keystore aliases) alongside `user:` roots.
+
+## Local commands
+
+```sh
+mise exec -- make check
+mise exec -- make network
+```

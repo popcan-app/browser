@@ -1,0 +1,322 @@
+diff --git a/android_webview/browser/aw_devtools_manager_delegate.cc b/android_webview/browser/aw_devtools_manager_delegate.cc
+index 2e0bc06..1c907e7 100644
+--- a/android_webview/browser/aw_devtools_manager_delegate.cc
++++ b/android_webview/browser/aw_devtools_manager_delegate.cc
+@@ -13,6 +13,7 @@
+ #include "base/values.h"
+ #include "content/public/browser/devtools_agent_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "ui/android/window_android.h"
+ 
+ using content::DevToolsAgentHost;
+ 
+@@ -29,6 +30,9 @@ std::string AwDevToolsManagerDelegate::GetTargetDescription(
+   if (!bvr)
+     return "";
+   base::DictValue description;
++  if (ui::WindowAndroid* window = web_contents->GetTopLevelNativeWindow()) {
++    description.Set("displayId", window->display_id());
++  }
+   description.Set("attached", bvr->attached_to_window());
+   description.Set("never_attached", !bvr->was_attached());
+   description.Set("visible", bvr->IsVisible());
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 6ac6f52..65f9d0c 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -1661,7 +1661,8 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+ 
+     @Override
+     protected OneshotSupplier<ProfileProvider> createProfileProvider() {
+-        return new ActivityProfileProvider(getLifecycleDispatcher());
++        String slot = IntentUtils.safeGetStringExtra(getIntent(), "app.popcan.browser.SLOT");
++        return new ActivityProfileProvider(getLifecycleDispatcher(), slot);
+     }
+ 
+     @Override
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/init/ActivityProfileProvider.java b/chrome/android/java/src/org/chromium/chrome/browser/init/ActivityProfileProvider.java
+index 778d82e..d839476 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/init/ActivityProfileProvider.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/init/ActivityProfileProvider.java
+@@ -18,15 +18,19 @@ import org.chromium.chrome.browser.profiles.ProfileProvider;
+ @NullMarked
+ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider>
+         implements ProfileManager.Observer, DestroyObserver {
++    private final @Nullable String mSlot;
+     private @Nullable OtrProfileId mOtrProfileId;
+     private boolean mHasCreatedOtrProfileId;
++    private boolean mLoadingSlot;
++    private boolean mDestroyed;
+ 
+-    /**
+-     * Handles initialization of a ProfileProvider for a given Activity.
+-     *
+-     * @param lifecycleDispatcher Provides lifecycle events for the host activity.
+-     */
+     public ActivityProfileProvider(ActivityLifecycleDispatcher lifecycleDispatcher) {
++        this(lifecycleDispatcher, null);
++    }
++
++    public ActivityProfileProvider(
++            ActivityLifecycleDispatcher lifecycleDispatcher, @Nullable String slot) {
++        mSlot = slot;
+         lifecycleDispatcher.register(this);
+ 
+         if (ProfileManager.isInitialized()) {
+@@ -47,12 +51,34 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
+     public void onProfileDestroyed(Profile profile) {}
+ 
+     private void onProfileManagerReady() {
++        if (mSlot == null || mSlot.isEmpty()) {
++            publishProfile(ProfileManager.getLastUsedRegularProfile());
++            return;
++        }
++        if (mLoadingSlot) {
++            return;
++        }
++        mLoadingSlot = true;
++        ProfileManager.getOrCreatePopcanSlotProfileAsync(
++                mSlot,
++                profile -> {
++                    if (mDestroyed) {
++                        return;
++                    }
++                    publishProfile(
++                            profile != null
++                                    ? profile
++                                    : ProfileManager.getLastUsedRegularProfile());
++                });
++    }
++
++    private void publishProfile(Profile original) {
+         set(
+                 new ProfileProvider() {
+ 
+                     @Override
+                     public Profile getOriginalProfile() {
+-                        return ProfileManager.getLastUsedRegularProfile();
++                        return original;
+                     }
+ 
+                     @Override
+@@ -85,6 +111,7 @@ public class ActivityProfileProvider extends OneshotSupplierImpl<ProfileProvider
+ 
+     @Override
+     public void onDestroy() {
++        mDestroyed = true;
+         ProfileManager.removeObserver(this);
+     }
+ }
+diff --git a/chrome/browser/android/devtools_manager_delegate_android.cc b/chrome/browser/android/devtools_manager_delegate_android.cc
+index 8828925..53d7f80 100644
+--- a/chrome/browser/android/devtools_manager_delegate_android.cc
++++ b/chrome/browser/android/devtools_manager_delegate_android.cc
+@@ -10,9 +10,11 @@
+ 
+ #include "base/containers/span.h"
+ #include "base/functional/bind.h"
++#include "base/json/json_writer.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/android/tab_android.h"
+ #include "chrome/browser/devtools/chrome_devtools_session_android.h"
+@@ -32,6 +34,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "extensions/buildflags/buildflags.h"
++#include "ui/android/window_android.h"
+ #include "ui/base/resource/resource_bundle.h"
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+@@ -44,6 +47,28 @@ using content::WebContents;
+ 
+ namespace {
+ 
++std::string BuildPopcanTargetDescription(WebContents* web_contents) {
++  if (!web_contents) {
++    return "";
++  }
++  base::DictValue description;
++  if (ui::WindowAndroid* window = web_contents->GetTopLevelNativeWindow()) {
++    description.Set("displayId", window->display_id());
++  }
++  if (Profile* profile =
++          Profile::FromBrowserContext(web_contents->GetBrowserContext())) {
++    const std::string base_name = profile->GetBaseName().AsUTF8Unsafe();
++    constexpr char kSlotPrefix[] = "popcan_slot_";
++    if (base_name.starts_with(kSlotPrefix)) {
++      description.Set("slot", base_name.substr(sizeof(kSlotPrefix) - 1));
++    }
++  }
++  if (description.empty()) {
++    return "";
++  }
++  return base::WriteJson(description).value_or("");
++}
++
+ class ClientProxy : public content::DevToolsAgentHostClient {
+  public:
+   explicit ClientProxy(content::DevToolsExternalAgentProxy* proxy)
+@@ -114,7 +139,22 @@ class TabProxyDelegate : public content::DevToolsExternalAgentProxyDelegate {
+   }
+ 
+   std::string GetDescription() override {
+-    return agent_host_ ? agent_host_->GetDescription() : "";
++    if (agent_host_) {
++      std::string desc = agent_host_->GetDescription();
++      if (!desc.empty()) {
++        return desc;
++      }
++      if (WebContents* wc = agent_host_->GetWebContents()) {
++        return BuildPopcanTargetDescription(wc);
++      }
++    }
++    auto [model, handle] = FindTab();
++    if (model) {
++      if (tabs::TabInterface* tab = handle.Get()) {
++        return BuildPopcanTargetDescription(tab->GetContents());
++      }
++    }
++    return "";
+   }
+ 
+   GURL GetURL() override {
+@@ -279,6 +319,11 @@ void DevToolsManagerDelegateAndroid::MarkCreatedByDevTools(
+                            std::make_unique<base::SupportsUserData::Data>());
+ }
+ 
++std::string DevToolsManagerDelegateAndroid::GetTargetDescription(
++    content::WebContents* web_contents) {
++  return BuildPopcanTargetDescription(web_contents);
++}
++
+ std::string DevToolsManagerDelegateAndroid::GetTargetType(
+     content::WebContents* web_contents) {
+   if (!web_contents) {
+diff --git a/chrome/browser/android/devtools_manager_delegate_android.h b/chrome/browser/android/devtools_manager_delegate_android.h
+index 7be242a..91223ef 100644
+--- a/chrome/browser/android/devtools_manager_delegate_android.h
++++ b/chrome/browser/android/devtools_manager_delegate_android.h
+@@ -40,6 +40,7 @@ class DevToolsManagerDelegateAndroid : public content::DevToolsManagerDelegate {
+   void DisposeBrowserContext(content::BrowserContext* context,
+                              DisposeCallback callback) override;
+   std::string GetTargetType(content::WebContents* web_contents) override;
++  std::string GetTargetDescription(content::WebContents* web_contents) override;
+   content::DevToolsAgentHost::List RemoteDebuggingTargets(
+       TargetType target_type) override;
+   bool IsBrowserTargetDiscoverable() override;
+diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
+index 96dff19..cea3733 100644
+--- a/chrome/browser/flags/android/chrome_feature_list.cc
++++ b/chrome/browser/flags/android/chrome_feature_list.cc
+@@ -740,7 +740,7 @@ BASE_FEATURE(kAndroidFreLayoutUpdate, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidHistoryClustering, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidKeyboardShortcutHints, base::FEATURE_DISABLED_BY_DEFAULT);
+ BASE_FEATURE(kAndroidKeyboardShortcutOpenFile, base::FEATURE_ENABLED_BY_DEFAULT);
+-BASE_FEATURE(kAndroidMultiprofile, base::FEATURE_DISABLED_BY_DEFAULT);
++BASE_FEATURE(kAndroidMultiprofile, base::FEATURE_ENABLED_BY_DEFAULT);
+ // When enabled, the existing enterprise management notice shown during the
+ // sign-in flow on Android is replaced with the new management notice.
+ BASE_FEATURE(kAndroidNewManagementNotice, base::FEATURE_DISABLED_BY_DEFAULT);
+diff --git a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+index d54a25c..59bcc6d 100644
+--- a/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
++++ b/chrome/browser/profiles/android/java/src/org/chromium/chrome/browser/profiles/ProfileManager.java
+@@ -144,6 +144,11 @@ public class ProfileManager {
+      * @param initializedCallback Called when profile initialization is done, with the created
+      *     {@link Profile} or null if creation failed.
+      */
++    public static void getOrCreatePopcanSlotProfileAsync(
++            String slot, Callback<@Nullable Profile> initializedCallback) {
++        ProfileManagerJni.get().getOrCreatePopcanSlotProfileAsync(slot, initializedCallback);
++    }
++
+     public static void createMultiProfileAsync(
+             String name, Callback<@Nullable Profile> initializedCallback) {
+         ProfileManagerJni.get().createMultiProfileAsync(name, initializedCallback);
+@@ -194,6 +199,11 @@ public class ProfileManager {
+         @JniType("std::vector<Profile*>")
+         List<Profile> getLoadedProfiles();
+ 
++        void getOrCreatePopcanSlotProfileAsync(
++                @JniType("std::string") String slot,
++                @JniType("base::OnceCallback<void(Profile*)>")
++                        Callback<@Nullable Profile> initializedCallback);
++
+         void createMultiProfileAsync(
+                 @JniType("std::u16string") String name,
+                 @JniType("base::OnceCallback<void(Profile*)>")
+diff --git a/chrome/browser/profiles/profile_manager_android.cc b/chrome/browser/profiles/profile_manager_android.cc
+index ad22d07..2fdd00c 100644
+--- a/chrome/browser/profiles/profile_manager_android.cc
++++ b/chrome/browser/profiles/profile_manager_android.cc
+@@ -9,7 +9,9 @@
+ 
+ #include "base/android/callback_android.h"
+ #include "base/android/jni_string.h"
++#include "base/files/file_path.h"
+ #include "base/functional/callback.h"
++#include "base/strings/string_util.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_avatar_icon_util.h"
+@@ -63,6 +65,33 @@ static std::vector<Profile*> JNI_ProfileManager_GetLoadedProfiles(JNIEnv* env) {
+   return g_browser_process->profile_manager()->GetLoadedProfiles();
+ }
+ 
++// static
++static void JNI_ProfileManager_GetOrCreatePopcanSlotProfileAsync(
++    JNIEnv* env,
++    const std::string& slot,
++    base::OnceCallback<void(Profile*)> initialized_callback) {
++  std::string clean;
++  clean.reserve(32);
++  for (unsigned char c : slot) {
++    if (clean.size() >= 32) {
++      break;
++    }
++    if (base::IsAsciiAlpha(c) || base::IsAsciiDigit(c) || c == '-' || c == '_') {
++      clean.push_back(static_cast<char>(c));
++    }
++  }
++  ProfileManager* profile_manager = g_browser_process->profile_manager();
++  if (!profile_manager || clean.empty() || clean == "default") {
++    Profile* profile = ProfileManager::GetLastUsedProfile();
++    std::move(initialized_callback).Run(profile);
++    return;
++  }
++  base::FilePath profile_path =
++      profile_manager->user_data_dir().AppendASCII("popcan_slot_" + clean);
++  profile_manager->CreateProfileAsync(profile_path,
++                                      std::move(initialized_callback));
++}
++
+ // static
+ static void JNI_ProfileManager_CreateMultiProfileAsync(
+     JNIEnv* env,
+diff --git a/ui/android/window_android.h b/ui/android/window_android.h
+index 9407f68..22d7af8 100644
+--- a/ui/android/window_android.h
++++ b/ui/android/window_android.h
+@@ -213,6 +213,8 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
+   // topology into account).
+   std::optional<gfx::Rect> GetBoundsInScreenCoordinates();
+ 
++  int display_id() const { return display_id_; }
++
+   class TestHooks {
+    public:
+     virtual ~TestHooks() = default;
+@@ -241,9 +243,6 @@ class UI_ANDROID_EXPORT WindowAndroid : public ViewAndroid,
+   // ViewAndroid overrides.
+   WindowAndroid* GetWindowAndroid() const override;
+ 
+-  // The ID of the display that this window belongs to.
+-  int display_id() const { return display_id_; }
+-
+   base::android::ScopedJavaGlobalRef<JWindowAndroid> java_window_;
+   int display_id_;
+   const bool window_is_wide_color_gamut_;

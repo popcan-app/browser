@@ -1,0 +1,15 @@
+go.work
+go.work.sum
+bin/
+node_modules/
+dist/
+chromium/
+out.tar.zst
+notes.md
+storybook-static/
+*.tsbuildinfo
+.env
+.env.*
+AGENTS.local.md
+CLAUDE.local.md
+.DS_Store

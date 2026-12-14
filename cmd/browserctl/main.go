@@ -1,0 +1,180 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/popcan-app/browser/internal/recipe"
+)
+
+const (
+	defaultChromiumTag = "160.0.8195.35"
+	maxUpstreamFile    = 8 << 20
+)
+
+var validTagPattern = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4}$`)
+
+func main() {
+	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "browserctl:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: browserctl <check-recipe|verify-upstream> [flags] [repo]")
+	}
+	switch args[0] {
+	case "check-recipe":
+		root := "."
+		if len(args) > 1 {
+			root = args[1]
+		}
+		files, err := checkRecipe(root)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "recipe ok (%d upstream files patched)\n", len(files))
+		return nil
+	case "verify-upstream":
+		fs := flag.NewFlagSet("verify-upstream", flag.ContinueOnError)
+		tag := fs.String("tag", defaultChromiumTag, "Chromium release tag")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if !validTagPattern.MatchString(*tag) {
+			return fmt.Errorf("invalid tag %q", *tag)
+		}
+		root := "."
+		if fs.NArg() > 0 {
+			root = fs.Arg(0)
+		}
+		files, err := verifyUpstream(ctx, root, *tag, &http.Client{Timeout: 30 * time.Second})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "upstream %s: applied %d files cleanly\n", *tag, len(files))
+		return nil
+	default:
+		return fmt.Errorf("unknown subcommand %q", args[0])
+	}
+}
+
+func checkRecipe(root string) ([]string, error) {
+	buildPath := filepath.Join(root, "scripts", "build.sh")
+	buildData, err := os.ReadFile(buildPath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", buildPath, err)
+	}
+	argsGN, err := recipe.ExtractArgsGN(buildData)
+	if err != nil {
+		return nil, err
+	}
+	if err := recipe.ValidateArgsGN(argsGN); err != nil {
+		return nil, err
+	}
+	patches, err := loadPatches(root)
+	if err != nil {
+		return nil, err
+	}
+	return recipe.ValidatePatchSet(patches)
+}
+
+func loadPatches(root string) ([]recipe.PatchFile, error) {
+	matches, err := filepath.Glob(filepath.Join(root, "patches", "*.patch"))
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(matches)
+	out := make([]recipe.PatchFile, 0, len(matches))
+	for _, m := range matches {
+		b, err := os.ReadFile(m)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", m, err)
+		}
+		out = append(out, recipe.PatchFile{Name: filepath.Base(m), Content: b})
+	}
+	return out, nil
+}
+
+func verifyUpstream(ctx context.Context, root, tag string, client *http.Client) ([]string, error) {
+	files, err := checkRecipe(root)
+	if err != nil {
+		return nil, err
+	}
+	patches, err := loadPatches(root)
+	if err != nil {
+		return nil, err
+	}
+	stage, err := os.MkdirTemp("", "browserctl-upstream-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(stage)
+
+	for _, rel := range files {
+		rawURL := fmt.Sprintf("https://chromium.googlesource.com/chromium/src/+/refs/tags/%s/%s?format=TEXT", tag, rel)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("fetch %s: %w", rel, err)
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamFile+1))
+		closeErr := resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("fetch %s: HTTP %d", rel, resp.StatusCode)
+		}
+		if len(body) > maxUpstreamFile {
+			return nil, fmt.Errorf("%s exceeds %d bytes", rel, maxUpstreamFile)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(string(body))
+		if err != nil {
+			return nil, fmt.Errorf("decode %s: %w", rel, err)
+		}
+		dst := filepath.Join(stage, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(dst, decoded, 0o644); err != nil {
+			return nil, err
+		}
+	}
+
+	if out, err := exec.CommandContext(ctx, "git", "-C", stage, "init", "-q").CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("git init: %w: %s", err, out)
+	}
+	for _, p := range patches {
+		patchFile := filepath.Join(stage, p.Name)
+		if err := os.WriteFile(patchFile, p.Content, 0o600); err != nil {
+			return nil, err
+		}
+		if out, err := exec.CommandContext(ctx, "git", "-C", stage, "apply", "--check", patchFile).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%s check: %w: %s", p.Name, err, out)
+		}
+		if out, err := exec.CommandContext(ctx, "git", "-C", stage, "apply", patchFile).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%s apply: %w: %s", p.Name, err, out)
+		}
+	}
+	return files, nil
+}

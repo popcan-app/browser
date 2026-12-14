@@ -1,0 +1,95 @@
+diff --git a/components/viz/service/frame_sinks/external_begin_frame_source_android.cc b/components/viz/service/frame_sinks/external_begin_frame_source_android.cc
+index e06fe10..cd84337 100644
+--- a/components/viz/service/frame_sinks/external_begin_frame_source_android.cc
++++ b/components/viz/service/frame_sinks/external_begin_frame_source_android.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "components/viz/service/frame_sinks/external_begin_frame_source_android.h"
+ 
++#include <sys/system_properties.h>
+ #include <sys/types.h>
+ 
+ #include <algorithm>
+@@ -18,6 +19,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/rand_util.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/trace_event/typed_macros.h"
+@@ -644,14 +646,53 @@ void ExternalBeginFrameSourceAndroid::OnVSyncImpl(
+   DCHECK_EQ(base::TimeTicks::GetClock(),
+             base::TimeTicks::Clock::LINUX_CLOCK_MONOTONIC);
+   base::TimeTicks frame_time = ToTimeTicks(time_nanos);
+-  // TODO(crbug.com/40829076): If `possible_deadlines` is present, should
+-  // really pick a deadline from `possible_deadlines`. However some code
+-  // still assume the deadline is a multiple of interval from frame time.
+-  base::TimeTicks deadline = frame_time + vsync_period;
++  if (last_prop_check_time_.is_null() ||
++      (frame_time - last_prop_check_time_) >= base::Milliseconds(250)) {
++    last_prop_check_time_ = frame_time;
++    char buf[PROP_VALUE_MAX] = {};
++    int hwc_len = __system_property_get("debug.popcan.hwc.idle", buf);
++    bool idle = hwc_len > 0 && buf[0] == '1';
++    if (!idle) {
++      int browser_idle_len =
++          __system_property_get("debug.popcan.browser.idle", buf);
++      idle = browser_idle_len > 0 && buf[0] == '1';
++    }
++    cached_idle_ = idle;
++    int fps_cap = 15;
++    if (__system_property_get("debug.popcan.browser.fps", buf) > 0) {
++      int parsed = 0;
++      if (base::StringToInt(buf, &parsed) && parsed >= 0 && parsed <= 120) {
++        fps_cap = parsed;
++      }
++    }
++    cached_fps_cap_ = fps_cap;
++  }
++
++  base::TimeDelta min_interval;
++  if (cached_idle_) {
++    min_interval = base::Milliseconds(250);
++  } else if (cached_fps_cap_ > 0) {
++    min_interval = base::Seconds(1) / cached_fps_cap_;
++  }
++  const bool waking_up = was_idle_ && !cached_idle_;
++  if (!waking_up && !min_interval.is_zero() &&
++      !last_emitted_frame_time_.is_null() &&
++      (frame_time - last_emitted_frame_time_) <
++          (min_interval - base::Milliseconds(2))) {
++    return;
++  }
++  last_emitted_frame_time_ = frame_time;
++  was_idle_ = cached_idle_;
++
++  const base::TimeDelta effective_period =
++      !min_interval.is_zero() ? std::max(vsync_period, min_interval)
++                              : vsync_period;
++  base::TimeTicks deadline = frame_time + effective_period;
+ 
+   auto begin_frame_args = begin_frame_args_generator_.GenerateBeginFrameArgs(
+-      source_id(), frame_time, deadline, vsync_period,
++      source_id(), frame_time, deadline, effective_period,
+       GetMinimumFrameInterval());
++  begin_frame_args.animate_only = cached_idle_;
+   begin_frame_args.deadline_derived_interval = deadline_derived_interval;
+   if (features::IsAndroidFrameDeadlineEnabled()) {
+     begin_frame_args.possible_deadlines = std::move(possible_deadlines);
+diff --git a/components/viz/service/frame_sinks/external_begin_frame_source_android.h b/components/viz/service/frame_sinks/external_begin_frame_source_android.h
+index 20bf833..ec3e3e0 100644
+--- a/components/viz/service/frame_sinks/external_begin_frame_source_android.h
++++ b/components/viz/service/frame_sinks/external_begin_frame_source_android.h
+@@ -173,6 +173,11 @@ class VIZ_SERVICE_EXPORT ExternalBeginFrameSourceAndroid
+   std::unique_ptr<AChoreographerImpl> achoreographer_;
+   base::android::ScopedJavaGlobalRef<jobject> j_object_;
+   BeginFrameArgsGenerator begin_frame_args_generator_;
++  base::TimeTicks last_emitted_frame_time_;
++  base::TimeTicks last_prop_check_time_;
++  int cached_fps_cap_ = 15;
++  bool cached_idle_ = false;
++  bool was_idle_ = false;
+ };
+ 
+ }  // namespace viz

@@ -1,0 +1,106 @@
+diff --git a/android_webview/browser/aw_browser_main_parts.cc b/android_webview/browser/aw_browser_main_parts.cc
+index 99c1f59..adaccbd 100644
+--- a/android_webview/browser/aw_browser_main_parts.cc
++++ b/android_webview/browser/aw_browser_main_parts.cc
+@@ -11,6 +11,7 @@
+ #include "android_webview/browser/aw_browser_context.h"
+ #include "android_webview/browser/aw_browser_terminator.h"
+ #include "android_webview/browser/aw_content_browser_client.h"
++#include "android_webview/browser/aw_devtools_server.h"
+ #include "android_webview/browser/aw_web_ui_controller_factory.h"
+ #include "android_webview/browser/metrics/aw_metrics_service_accessor.h"
+ #include "android_webview/browser/metrics/aw_metrics_service_client.h"
+@@ -263,6 +264,7 @@ void AwBrowserMainParts::RegisterSyntheticTrials() {
+ int AwBrowserMainParts::PreMainMessageLoopRun() {
+   TRACE_EVENT0("startup", "AwBrowserMainParts::PreMainMessageLoopRun");
+   AwBrowserProcess::GetInstance()->PreMainMessageLoopRun();
++  StartAwShellDevToolsServer();
+   browser_client_->InitBrowserContextStore();
+   content::WebUIControllerFactory::RegisterFactory(
+       AwWebUIControllerFactory::GetInstance());
+diff --git a/android_webview/browser/aw_devtools_server.cc b/android_webview/browser/aw_devtools_server.cc
+index fb5b5c6..ce8d771 100644
+--- a/android_webview/browser/aw_devtools_server.cc
++++ b/android_webview/browser/aw_devtools_server.cc
+@@ -35,6 +35,18 @@ const char kTetheringSocketName[] = "webview_devtools_tethering_%d_%d";
+ const int kBackLog = 4096;
+ 
+ bool g_is_debugging_started_ = false;
++bool g_app_debugging_enabled_ = false;
++
++bool CanConnectToAwDevTools(
++    const net::UnixDomainServerSocket::Credentials& credentials) {
++  if (credentials.user_id == 0 || credentials.user_id == 2000) {
++    return true;
++  }
++  if (!g_app_debugging_enabled_) {
++    return false;
++  }
++  return content::CanUserConnectToDevTools(credentials);
++}
+ 
+ // Factory for UnixDomainServerSocket.
+ class UnixDomainServerSocketFactory : public content::DevToolsSocketFactory {
+@@ -51,7 +63,7 @@ class UnixDomainServerSocketFactory : public content::DevToolsSocketFactory {
+   std::unique_ptr<net::ServerSocket> CreateForHttpServer() override {
+     std::unique_ptr<net::UnixDomainServerSocket> socket(
+         new net::UnixDomainServerSocket(
+-            base::BindRepeating(&content::CanUserConnectToDevTools),
++            base::BindRepeating(&CanConnectToAwDevTools),
+             true /* use_abstract_namespace */));
+     if (socket->BindAndListen(socket_name_, kBackLog) != net::OK)
+       return nullptr;
+@@ -65,7 +77,7 @@ class UnixDomainServerSocketFactory : public content::DevToolsSocketFactory {
+                                ++last_tethering_socket_);
+     std::unique_ptr<net::UnixDomainServerSocket> socket(
+         new net::UnixDomainServerSocket(
+-            base::BindRepeating(&content::CanUserConnectToDevTools),
++            base::BindRepeating(&CanConnectToAwDevTools),
+             true /* use_abstract_namespace */));
+     if (socket->BindAndListen(*name, kBackLog) != net::OK)
+       return nullptr;
+@@ -150,13 +162,14 @@ bool IsAwDevToolsServerStarted() {
+   return g_is_debugging_started_;
+ }
+ 
++void StartAwShellDevToolsServer() {
++  StartAwDevToolsServer();
++}
++
+ static void JNI_AwDevToolsServer_SetRemoteDebuggingEnabled(JNIEnv* env,
+                                                            bool enabled) {
+-  if (enabled) {
+-    StartAwDevToolsServer();
+-  } else {
+-    StopAwDevToolsServer();
+-  }
++  g_app_debugging_enabled_ = enabled;
++  StartAwDevToolsServer();
+ }
+ 
+ }  // namespace android_webview
+diff --git a/android_webview/browser/aw_devtools_server.h b/android_webview/browser/aw_devtools_server.h
+index 8329bed..10bdc05 100644
+--- a/android_webview/browser/aw_devtools_server.h
++++ b/android_webview/browser/aw_devtools_server.h
+@@ -11,6 +11,7 @@ namespace android_webview {
+ 
+ // Opens linux abstract socket to be ready for remote debugging.
+ void StartAwDevToolsServer();
++void StartAwShellDevToolsServer();
+ 
+ // Closes debugging socket, stops debugging.
+ void StopAwDevToolsServer();
+diff --git a/android_webview/nonembedded/java/AndroidManifest.xml b/android_webview/nonembedded/java/AndroidManifest.xml
+index b498bb0..92a203a 100644
+--- a/android_webview/nonembedded/java/AndroidManifest.xml
++++ b/android_webview/nonembedded/java/AndroidManifest.xml
+@@ -47,6 +47,8 @@ by a child template that "extends" this file.
+                  {% endif %}>
+         <meta-data android:name="com.android.webview.WebViewLibrary"
+                    android:value="libwebviewchromium.so" />
++        <meta-data android:name="app.popcan.webview.SHELL_DEVTOOLS"
++                   android:value="true" />
+         <!-- Service used to hold androidx.webkit startup feature metadata
+              that can be read from other apps via PackageManager. -->
+         <service
