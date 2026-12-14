@@ -28,6 +28,10 @@ func TestCheckRecipe(t *testing.T) {
 		"chrome/browser/notifications/persistent_notification_handler.cc",
 		"chrome/browser/notifications/notification_platform_bridge_android.cc",
 		"chrome/browser/notifications/platform_notification_service_impl.cc",
+		"chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.cc",
+		"chrome/browser/enterprise/connectors/analysis/files_request_handler.cc",
+		"chrome/browser/enterprise/connectors/referrer_cache_utils.cc",
+		"chrome/browser/enterprise/connectors/analysis/content_analysis_info.cc",
 	} {
 		if !slices.Contains(files, want) {
 			t.Fatalf("patched files %v missing %q", files, want)

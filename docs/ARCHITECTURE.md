@@ -5,7 +5,7 @@
 1. **Build and Patch Pipeline (`scripts/`, `patches/`)**
    - `scripts/resolve.sh` queries ChromiumDash for the newest Android `Stable` release for `x86_64` and `arm64`.
    - `scripts/fetch.sh` checks out the exact upstream release tag shallowly via `depot_tools`, runs `gclient sync` and `runhooks`, and calls `scripts/apply-patches.sh`.
-   - `patches/01-*.patch` through `patches/07-*.patch` customize upstream Chromium while keeping TLS/HTTP2/JS API compatibility intact.
+   - `patches/01-*.patch` through `patches/08-*.patch` customize upstream Chromium while keeping TLS/HTTP2/JS API compatibility intact.
    - `scripts/build.sh` writes `args.gn` with the verified feature diet and invokes `autoninja` under stage timeouts (`chain.yml` / `stage.yml`).
    - `scripts/package.sh` verifies native libraries are uncompressed (`ZIP_STORED`), checks ABI/package names, optionally signs with Popcan release keys, and emits `SHA256SUMS`.
 

@@ -1,0 +1,113 @@
+diff --git a/chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.cc b/chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.cc
+--- a/chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.cc
++++ b/chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.cc
+@@ -58,6 +58,7 @@
+ #include "components/guest_view/browser/guest_view_base.h"
+ #include "components/policy/core/common/chrome_schema.h"
+ #include "components/prefs/pref_service.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/content/browser/web_ui/safe_browsing_ui.h"
+ #include "components/safe_browsing/core/browser/realtime/url_lookup_service_base.h"
+ #include "components/safe_browsing/core/common/features.h"
+@@ -1166,13 +1167,21 @@ void ContentAnalysisDelegate::FillAllResultsWith(bool status) {
+ }
+ 
+ BinaryUploadService* ContentAnalysisDelegate::GetBinaryUploadService() {
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   return GetBinaryUploadServiceForConnector(profile_, data_.settings);
++#else
++  return nullptr;
++#endif
+ }
+ 
+ safe_browsing::SafeBrowsingNavigationObserverManager*
+ ContentAnalysisDelegate::GetNavigationObserverManager() const {
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   return safe_browsing::SafeBrowsingNavigationObserverManagerFactory::
+       GetForBrowserContext(profile_);
++#else
++  return nullptr;
++#endif
+ }
+ 
+ bool ContentAnalysisDelegate::UpdateUI() {
+diff --git a/chrome/browser/enterprise/connectors/analysis/files_request_handler.cc b/chrome/browser/enterprise/connectors/analysis/files_request_handler.cc
+--- a/chrome/browser/enterprise/connectors/analysis/files_request_handler.cc
++++ b/chrome/browser/enterprise/connectors/analysis/files_request_handler.cc
+@@ -30,6 +30,7 @@
+ #include "components/enterprise/connectors/core/reporting_constants.h"
+ #include "components/file_access/scoped_file_access.h"
+ #include "components/file_access/scoped_file_access_delegate.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/content/browser/web_ui/web_ui_content_info_singleton.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
+@@ -259,13 +260,17 @@ std::unique_ptr<FileAnalysisRequestBase> FilesRequestHandler::CreateFileRequest(
+         request_start_callback) {
+   CHECK_LT(index, paths_.size(), base::NotFatalUntil::M161);
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   base::FilePath path = paths_[index];
+   return std::make_unique<safe_browsing::FileAnalysisRequest>(
+       settings, path, path.BaseName(),
+       /*mime_type*/ "",
+       /* delay_opening_file */ true, std::move(callback),
+       std::move(request_start_callback),
+       /* is_obfuscated */ false,
+       /* force_sync_hash_computation */ false);
++#else
++  return nullptr;
++#endif
+ }
+ 
+ void FilesRequestHandler::UpdateRequestHandlerResult(
+diff --git a/chrome/browser/enterprise/connectors/referrer_cache_utils.cc b/chrome/browser/enterprise/connectors/referrer_cache_utils.cc
+--- a/chrome/browser/enterprise/connectors/referrer_cache_utils.cc
++++ b/chrome/browser/enterprise/connectors/referrer_cache_utils.cc
+@@ -12,6 +12,7 @@
+ #include "chrome/browser/safe_browsing/download_protection/download_protection_util.h"
+ #include "chrome/browser/safe_browsing/navigation_observer/safe_browsing_navigation_observer_manager_factory.h"
+ #include "components/enterprise/connectors/core/reporting_utils.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/content/browser/navigation_observer/safe_browsing_navigation_observer_manager.h"
+ #include "components/safe_browsing/core/common/proto/csd.pb.h"
+ #include "components/sessions/content/session_tab_helper.h"
+@@ -46,13 +47,15 @@ safe_browsing::ReferrerChain GetSafeBrowsingReferrerChain(
+     const GURL& url,
+     content::WebContents& web_contents) {
+   safe_browsing::ReferrerChain referrers;
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   auto* observer_manager =
+       safe_browsing::SafeBrowsingNavigationObserverManagerFactory::
+           GetForBrowserContext(web_contents.GetBrowserContext());
+   if (observer_manager) {
+     observer_manager->IdentifyReferrerChainByEventURL(
+         url, sessions::SessionTabHelper::IdForTab(&web_contents),
+         kReferrerUserGestureLimit, &referrers);
+   }
++#endif
+   return referrers;
+ }
+diff --git a/chrome/browser/enterprise/connectors/analysis/content_analysis_info.cc b/chrome/browser/enterprise/connectors/analysis/content_analysis_info.cc
+--- a/chrome/browser/enterprise/connectors/analysis/content_analysis_info.cc
++++ b/chrome/browser/enterprise/connectors/analysis/content_analysis_info.cc
+@@ -16,6 +16,7 @@
+ #include "components/enterprise/connectors/core/content_area_user_provider.h"
+ #include "components/enterprise/connectors/core/features.h"
+ #include "components/enterprise/connectors/core/reporting_utils.h"
++#include "components/safe_browsing/buildflags.h"
+ #include "components/safe_browsing/core/common/features.h"
+ #include "components/sessions/content/session_tab_helper.h"
+ #include "components/signin/public/identity_manager/accounts_in_cookie_jar_info.h"
+@@ -180,10 +181,12 @@ DownloadContentAreaUserProvider::DownloadContentAreaUserProvider(
+                     &download_item)
+                     ->GetWeakPtr()
+               : nullptr) {
++#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+   if (base::FeatureList::IsEnabled(safe_browsing::kEnhancedFieldsForSecOps)) {
+     referrer_chain_ =
+         safe_browsing::GetOrIdentifyReferrerChainForEnterprise(download_item);
+   }
++#endif
+   frame_url_chain_ = enterprise_connectors::CollectFrameUrls(
+       web_contents_.get(), enterprise_connectors::DeepScanAccessPoint::DOWNLOAD,
+       std::make_optional(
