@@ -44,3 +44,7 @@ Upstream `chrome/browser/enterprise/BUILD.gn` compiles `content_analysis_delegat
 ## 10. Guard Glic counter-abuse Safe Browsing interstitial behind `SAFE_BROWSING_AVAILABLE` (2026-12-14)
 
 Upstream `chrome/browser/glic/host/glic_web_client_handler.cc` accesses `g_browser_process->safe_browsing_service()` inside `ProcessCounterAbuseVerdict()` without checking `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`, even though `BrowserProcess::safe_browsing_service()` is only declared when `BUILDFLAG(SAFE_BROWSING_AVAILABLE)` is true (`safe_browsing_mode != 0`). `patches/09-safe-browsing-disabled-glic.patch` gates that interstitial lookup behind `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`.
+
+## 11. Guard interstitial Safe Browsing prefs and settings helpers behind `SAFE_BROWSING_AVAILABLE` (2026-12-14)
+
+Upstream `chrome/browser/interstitials/` references `prefs::kSafeBrowsingProceedAnywayDisabled`, `SafeBrowsingNavigationObserverManagerFactory`, `safe_browsing::ShowSafeBrowsingSettings`, and `safe_browsing::ShowAdvancedProtectionSettings` without checking `BUILDFLAG(SAFE_BROWSING_AVAILABLE)`, which fails to compile or link when `safe_browsing_mode = 0` on Android. `patches/10-safe-browsing-disabled-interstitials.patch` gates those calls behind `BUILDFLAG(SAFE_BROWSING_AVAILABLE)` and defaults `proceed_anyway_disabled` to `false` when Safe Browsing is disabled.
