@@ -1,6 +1,8 @@
 package recipe
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -107,6 +109,112 @@ func TestValidatePatchSet(t *testing.T) {
 	if _, err := ValidatePatchSet([]PatchFile{traversal}); err == nil {
 		t.Fatal("expected traversal patch to fail")
 	}
+}
+
+func TestParsePolicyMetadataFixture(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "policy_metadata.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := ParsePolicyMetadata(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range A1PolicyNames {
+		if _, ok := meta[name]; !ok {
+			t.Fatalf("fixture missing A1 policy %q", name)
+		}
+	}
+}
+
+func TestParsePolicyMetadataRejects(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{"empty", []byte("")},
+		{"nul", []byte("{\"policy_definitions\":[{\"name\":\"A\x00B\"}]}")},
+		{"bad json", []byte(`{"policy_definitions": [`)},
+		{"empty name", []byte(`{"policy_definitions":[{"name":""}]}`)},
+		{"bad name", []byte(`{"policy_definitions":[{"name":"has space"}]}`)},
+		{"duplicate", []byte(`{"policy_definitions":[{"name":"Dup"},{"name":"Dup"}]}`)},
+		{"negative since", []byte(`{"policy_definitions":[{"name":"P","supported_on":[{"platform":"android","since_version":-3}]}]}`)},
+		{"bad version string", []byte(`{"policy_definitions":[{"name":"P","supported_on":[{"platform":"android","since_version":"soon"}]}]}`)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParsePolicyMetadata(tc.data); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestParsePolicyMetadataTooManyPlatforms(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"policy_definitions":[{"name":"P","supported_on":[`)
+	for i := range MaxPlatformEntries + 1 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"platform":"android","since_version":1}`)
+	}
+	b.WriteString(`]}]}`)
+	if _, err := ParsePolicyMetadata([]byte(b.String())); err == nil {
+		t.Fatal("expected error for oversized platform list")
+	}
+}
+
+func TestCheckAndroidPolicySupport(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "policy_metadata.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := ParsePolicyMetadata(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range CheckAndroidPolicySupport(meta, A1PolicyNames, 160) {
+		if !r.Supported {
+			t.Fatalf("A1 policy %q unsupported at v160: %s", r.Name, r.Detail)
+		}
+	}
+
+	cases := []struct {
+		name    string
+		meta    map[string]PolicyEntry
+		version int
+		want    bool
+	}{
+		{"missing", map[string]PolicyEntry{}, 160, false},
+		{"future_on only", map[string]PolicyEntry{"P": {Name: "P", FutureOn: []PolicyPlatform{{Platform: "android"}}}}, 160, false},
+		{"desktop only", map[string]PolicyEntry{"P": {Name: "P", SupportedOn: []PolicyPlatform{{Platform: "chrome.win", SinceVersion: 8}}}}, 160, false},
+		{"since after", map[string]PolicyEntry{"P": {Name: "P", SupportedOn: []PolicyPlatform{{Platform: "android", SinceVersion: 170}}}}, 160, false},
+		{"removed", map[string]PolicyEntry{"P": {Name: "P", SupportedOn: []PolicyPlatform{{Platform: "android", SinceVersion: 70, UntilVersion: 150}}}}, 160, false},
+		{"open range", map[string]PolicyEntry{"P": {Name: "P", SupportedOn: []PolicyPlatform{{Platform: "android", SinceVersion: 70}}}}, 160, true},
+		{"within range", map[string]PolicyEntry{"P": {Name: "P", SupportedOn: []PolicyPlatform{{Platform: "android", SinceVersion: 70, UntilVersion: 180}}}}, 160, true},
+		{"since equals", map[string]PolicyEntry{"P": {Name: "P", SupportedOn: []PolicyPlatform{{Platform: "android", SinceVersion: 160}}}}, 160, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CheckAndroidPolicySupport(tc.meta, []string{"P"}, tc.version)
+			if len(got) != 1 || got[0].Supported != tc.want {
+				t.Fatalf("got %+v, want supported=%v", got, tc.want)
+			}
+		})
+	}
+}
+
+func FuzzParsePolicyMetadata(f *testing.F) {
+	f.Add([]byte(`{"policy_definitions":[{"name":"BrowserSignin","supported_on":[{"platform":"android","since_version":65,"until_version":""}]}]}`))
+	f.Add([]byte(`{"policy_definitions":[{"name":"P","future_on":[{"platform":"android"}]}]}`))
+	f.Add([]byte(`{}`))
+	f.Fuzz(func(_ *testing.T, data []byte) {
+		meta, err := ParsePolicyMetadata(data)
+		if err == nil {
+			_ = CheckAndroidPolicySupport(meta, A1PolicyNames, 160)
+		}
+	})
 }
 
 func FuzzResolveLatestStable(f *testing.F) {

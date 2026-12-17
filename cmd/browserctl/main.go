@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	defaultChromiumTag = "160.0.8195.35"
-	maxUpstreamFile    = 8 << 20
+	defaultChromiumTag          = "160.0.8195.35"
+	maxUpstreamFile             = 8 << 20
+	defaultPolicyAndroidVersion = 160
 )
 
 var validTagPattern = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4}$`)
@@ -34,9 +35,34 @@ func main() {
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: browserctl <check-recipe|verify-upstream> [flags] [repo]")
+		return errors.New("usage: browserctl <check-recipe|check-policies|verify-upstream> [flags] [repo]")
 	}
 	switch args[0] {
+	case "check-policies":
+		fs := flag.NewFlagSet("check-policies", flag.ContinueOnError)
+		metaPath := fs.String("metadata", "", "path to a Chromium policy-metadata JSON file")
+		version := fs.Int("version", defaultPolicyAndroidVersion, "Chromium milestone to check Android support for")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *metaPath == "" {
+			return errors.New("check-policies requires --metadata <path>")
+		}
+		if *version <= 0 {
+			return fmt.Errorf("invalid version %d", *version)
+		}
+		unsupported, err := checkPolicies(*metaPath, *version)
+		if err != nil {
+			return err
+		}
+		if len(unsupported) > 0 {
+			for _, r := range unsupported {
+				fmt.Fprintf(out, "unsupported: %s (%s)\n", r.Name, r.Detail)
+			}
+			return fmt.Errorf("%d of %d A1 policies not Android-supported at v%d", len(unsupported), len(recipe.A1PolicyNames), *version)
+		}
+		fmt.Fprintf(out, "policies ok (%d A1 policies Android-supported at v%d)\n", len(recipe.A1PolicyNames), *version)
+		return nil
 	case "check-recipe":
 		root := "."
 		if len(args) > 1 {
@@ -70,6 +96,29 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
+}
+
+func checkPolicies(metaPath string, version int) ([]recipe.PolicySupport, error) {
+	f, err := os.Open(metaPath)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", metaPath, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(recipe.MaxPolicyMetadataBytes)+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", metaPath, err)
+	}
+	meta, err := recipe.ParsePolicyMetadata(data)
+	if err != nil {
+		return nil, err
+	}
+	var unsupported []recipe.PolicySupport
+	for _, r := range recipe.CheckAndroidPolicySupport(meta, recipe.A1PolicyNames, version) {
+		if !r.Supported {
+			unsupported = append(unsupported, r)
+		}
+	}
+	return unsupported, nil
 }
 
 func checkRecipe(root string) ([]string, error) {

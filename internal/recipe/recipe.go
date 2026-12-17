@@ -17,6 +17,11 @@ const (
 	MaxArgsGNBytes   = 256 << 10
 	MaxPatchBytes    = 2 << 20
 	MaxPatchFiles    = 64
+
+	MaxPolicyMetadataBytes = 16 << 20
+	MaxPolicies            = 8192
+	MaxPolicyNameLen       = 128
+	MaxPlatformEntries     = 64
 )
 
 type BuildMatrixEntry struct {
@@ -41,10 +46,39 @@ type PatchFile struct {
 }
 
 var (
-	versionPattern = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4}$`)
-	commitPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	hunkPattern    = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@`)
+	versionPattern    = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4}$`)
+	commitPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	hunkPattern       = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@`)
+	policyNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,127}$`)
 )
+
+// A1PolicyNames is the committed set of Chromium policy names Popcan delivers as
+// application restrictions for user 0 and clone profiles (BROWSER-PLAN section A1,
+// plus the two D4 password-manager policies). The order matches the plan so that
+// reports are deterministic (MOD-14). The browser repository carries no policy
+// values; those live in the device image. This list exists only so a per-release
+// check can catch a policy name that upstream Chromium drops for Android.
+var A1PolicyNames = []string{
+	"GenAiDefaultSettings",
+	"GeminiSettings",
+	"AIModeSettings",
+	"GenAILocalFoundationalModelSettings",
+	"GeminiActOnWebSettings",
+	"SearchContentSharingSettings",
+	"EditBookmarksEnabled",
+	"BrowserSignin",
+	"TranslateEnabled",
+	"SearchSuggestEnabled",
+	"ContextualSearchEnabled",
+	"NTPContentSuggestionsEnabled",
+	"ShoppingListEnabled",
+	"ListenToThisPageEnabled",
+	"DnsOverHttpsMode",
+	"MetricsReportingEnabled",
+	"UrlKeyedAnonymizedDataCollectionEnabled",
+	"ThirdPartyPasswordManagersAllowed",
+	"PasswordManagerEnabled",
+}
 
 var requiredArgsGN = [][2]string{
 	{"target_os", `"android"`},
@@ -220,6 +254,124 @@ func ValidatePatchSet(patches []PatchFile) ([]string, error) {
 	}
 	slices.Sort(paths)
 	return paths, nil
+}
+
+// policyVersion is a Chromium milestone in policy metadata. Upstream encodes it as
+// a JSON number, a decimal string, or an empty string / null meaning "open" (0).
+type policyVersion int
+
+func (v *policyVersion) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "" || s == "null" {
+		*v = 0
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return fmt.Errorf("invalid policy version %q", s)
+	}
+	if n < 0 {
+		return fmt.Errorf("negative policy version %d", n)
+	}
+	*v = policyVersion(n)
+	return nil
+}
+
+// PolicyPlatform is one platform support range of a policy.
+type PolicyPlatform struct {
+	Platform     string        `json:"platform"`
+	SinceVersion policyVersion `json:"since_version"`
+	UntilVersion policyVersion `json:"until_version"`
+}
+
+// PolicyEntry is one Chromium policy's support metadata. Fields beyond these
+// (caption, description, schema, ...) are ignored.
+type PolicyEntry struct {
+	Name        string           `json:"name"`
+	SupportedOn []PolicyPlatform `json:"supported_on"`
+	FutureOn    []PolicyPlatform `json:"future_on"`
+}
+
+type policyMetadataDoc struct {
+	PolicyDefinitions []PolicyEntry `json:"policy_definitions"`
+}
+
+// PolicySupport is the result of checking one policy name for Android support.
+type PolicySupport struct {
+	Name      string
+	Supported bool
+	Detail    string
+}
+
+// ParsePolicyMetadata decodes untrusted Chromium policy metadata (SEC-2) into a
+// name-keyed map. Input is a bounded byte slice; counts and name lengths are
+// capped; duplicate names are rejected. It never panics on malformed input.
+func ParsePolicyMetadata(data []byte) (map[string]PolicyEntry, error) {
+	if len(data) == 0 || len(data) > MaxPolicyMetadataBytes {
+		return nil, fmt.Errorf("policy metadata size must be between 1 and %d bytes", MaxPolicyMetadataBytes)
+	}
+	if bytes.ContainsRune(data, 0) {
+		return nil, errors.New("policy metadata contains NUL byte")
+	}
+	var doc policyMetadataDoc
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("decode policy metadata: %w", err)
+	}
+	if len(doc.PolicyDefinitions) > MaxPolicies {
+		return nil, fmt.Errorf("too many policies: %d", len(doc.PolicyDefinitions))
+	}
+	out := make(map[string]PolicyEntry, len(doc.PolicyDefinitions))
+	for _, p := range doc.PolicyDefinitions {
+		if !policyNamePattern.MatchString(p.Name) {
+			return nil, fmt.Errorf("invalid policy name (length %d)", len(p.Name))
+		}
+		if len(p.SupportedOn) > MaxPlatformEntries || len(p.FutureOn) > MaxPlatformEntries {
+			return nil, fmt.Errorf("policy %q has too many platform entries", p.Name)
+		}
+		if _, dup := out[p.Name]; dup {
+			return nil, fmt.Errorf("duplicate policy %q", p.Name)
+		}
+		out[p.Name] = p
+	}
+	return out, nil
+}
+
+// CheckAndroidPolicySupport reports, for each name in order, whether the policy is
+// supported on Android at the given Chromium milestone. A policy listed for Android
+// only under future_on is reported as not yet supported (MOD-14, deterministic).
+func CheckAndroidPolicySupport(meta map[string]PolicyEntry, names []string, version int) []PolicySupport {
+	out := make([]PolicySupport, 0, len(names))
+	for _, name := range names {
+		out = append(out, androidPolicySupport(meta, name, version))
+	}
+	return out
+}
+
+func androidPolicySupport(meta map[string]PolicyEntry, name string, version int) PolicySupport {
+	entry, ok := meta[name]
+	if !ok {
+		return PolicySupport{Name: name, Detail: "absent from policy metadata"}
+	}
+	sawAndroid := false
+	for _, p := range entry.SupportedOn {
+		if p.Platform != "android" {
+			continue
+		}
+		sawAndroid = true
+		since, until := int(p.SinceVersion), int(p.UntilVersion)
+		if version >= since && (until == 0 || version <= until) {
+			return PolicySupport{Name: name, Supported: true, Detail: "supported on android"}
+		}
+	}
+	if sawAndroid {
+		return PolicySupport{Name: name, Detail: fmt.Sprintf("android support does not cover v%d", version)}
+	}
+	for _, p := range entry.FutureOn {
+		if p.Platform == "android" {
+			return PolicySupport{Name: name, Detail: "android listed only in future_on"}
+		}
+	}
+	return PolicySupport{Name: name, Detail: "not supported on android"}
 }
 
 func parseUnifiedDiff(name string, content []byte) ([]string, error) {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,5 +35,28 @@ func TestCheckRecipe(t *testing.T) {
 		if !slices.Contains(files, want) {
 			t.Fatalf("patched files %v missing %q", files, want)
 		}
+	}
+}
+
+func TestCheckPolicies(t *testing.T) {
+	fixture := filepath.Join("..", "..", "internal", "recipe", "testdata", "policy_metadata.json")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"check-policies", "--metadata", fixture}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "policies ok") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+
+	bad := filepath.Join(t.TempDir(), "meta.json")
+	if err := os.WriteFile(bad, []byte(`{"policy_definitions":[{"name":"BrowserSignin","future_on":[{"platform":"android"}]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out2 bytes.Buffer
+	if err := run(context.Background(), []string{"check-policies", "--metadata", bad}, &out2); err == nil {
+		t.Fatal("expected error when an A1 policy is unsupported on Android")
+	}
+	if !strings.Contains(out2.String(), "unsupported: BrowserSignin") {
+		t.Fatalf("expected unsupported report, got: %q", out2.String())
 	}
 }

@@ -1,0 +1,25 @@
+{
+  "policy_definitions": [
+    {"name": "GenAiDefaultSettings", "supported_on": [{"platform": "android", "since_version": 125, "until_version": ""}, {"platform": "chrome.*", "since_version": 125, "until_version": ""}]},
+    {"name": "GeminiSettings", "supported_on": [{"platform": "android", "since_version": 128, "until_version": ""}]},
+    {"name": "AIModeSettings", "supported_on": [{"platform": "android", "since_version": 140, "until_version": ""}]},
+    {"name": "GenAILocalFoundationalModelSettings", "supported_on": [{"platform": "android", "since_version": 130, "until_version": ""}]},
+    {"name": "GeminiActOnWebSettings", "supported_on": [{"platform": "android", "since_version": 138, "until_version": ""}]},
+    {"name": "SearchContentSharingSettings", "supported_on": [{"platform": "android", "since_version": 139, "until_version": ""}]},
+    {"name": "EditBookmarksEnabled", "supported_on": [{"platform": "android", "since_version": 30, "until_version": ""}, {"platform": "chrome.*", "since_version": 11, "until_version": ""}]},
+    {"name": "BrowserSignin", "supported_on": [{"platform": "android", "since_version": 65, "until_version": ""}]},
+    {"name": "TranslateEnabled", "supported_on": [{"platform": "android", "since_version": 30, "until_version": ""}]},
+    {"name": "SearchSuggestEnabled", "supported_on": [{"platform": "android", "since_version": 30, "until_version": ""}]},
+    {"name": "ContextualSearchEnabled", "supported_on": [{"platform": "android", "since_version": 42, "until_version": ""}]},
+    {"name": "NTPContentSuggestionsEnabled", "supported_on": [{"platform": "android", "since_version": 54, "until_version": ""}]},
+    {"name": "ShoppingListEnabled", "supported_on": [{"platform": "android", "since_version": 110, "until_version": ""}]},
+    {"name": "ListenToThisPageEnabled", "supported_on": [{"platform": "android", "since_version": 130, "until_version": ""}]},
+    {"name": "DnsOverHttpsMode", "supported_on": [{"platform": "android", "since_version": 78, "until_version": ""}]},
+    {"name": "MetricsReportingEnabled", "supported_on": [{"platform": "android", "since_version": 70, "until_version": ""}]},
+    {"name": "UrlKeyedAnonymizedDataCollectionEnabled", "supported_on": [{"platform": "android", "since_version": 70, "until_version": ""}]},
+    {"name": "ThirdPartyPasswordManagersAllowed", "supported_on": [{"platform": "android", "since_version": 135, "until_version": ""}]},
+    {"name": "PasswordManagerEnabled", "supported_on": [{"platform": "android", "since_version": 30, "until_version": ""}]},
+    {"name": "SyncDisabled", "supported_on": [{"platform": "chrome.*", "since_version": 20, "until_version": ""}], "future_on": [{"platform": "android"}]},
+    {"name": "HomepageLocation", "supported_on": [{"platform": "chrome.win", "since_version": 8, "until_version": ""}, {"platform": "chrome.linux", "since_version": 8, "until_version": ""}, {"platform": "chrome.mac", "since_version": 8, "until_version": ""}]}
+  ]
+}
