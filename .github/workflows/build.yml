@@ -12,6 +12,10 @@ on:
       runner:
         description: Runner label
         default: ""
+      publish:
+        description: Publish a release (main only; otherwise the APKs become a workflow artifact)
+        type: boolean
+        default: true
   schedule:
     - cron: "17 3 * * *"
 
@@ -25,30 +29,41 @@ jobs:
   resolve:
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
     outputs:
       builds: ${{ steps.resolve.outputs.builds }}
+      version: ${{ steps.resolve.outputs.version }}
       expected_apks: ${{ steps.resolve.outputs.expected_apks }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      action: ${{ steps.resolve.outputs.action }}
+      publish: ${{ steps.resolve.outputs.publish }}
       runner: ${{ steps.resolve.outputs.runner }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
       - id: resolve
         env:
           TARGET: ${{ inputs.version || 'latest' }}
           ARCHES: ${{ inputs.arches || 'x86_64,arm64' }}
           RUNNER: ${{ inputs.runner || vars.BUILD_RUNNER || 'ubuntu-24.04' }}
+          PUBLISH: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish) }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
         run: |
-          builds=$(scripts/resolve.sh "$TARGET" "$ARCHES")
-          echo "$builds" | jq .
-          expected_apks=$(jq 'length * 2' <<<"$builds")
-          echo "builds=$builds" >>"$GITHUB_OUTPUT"
-          echo "expected_apks=$expected_apks" >>"$GITHUB_OUTPUT"
+          mise exec -- env CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/browserctl
+          out=$(scripts/resolve.sh "$TARGET" "$ARCHES" "$PUBLISH")
+          printf '%s\n' "$out" | tee -a "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >>"$GITHUB_OUTPUT"
           echo "runner=$RUNNER" >>"$GITHUB_OUTPUT"
 
   build:
     needs: resolve
+    if: contains(fromJSON('["create","resume","artifact"]'), needs.resolve.outputs.action)
     permissions:
       contents: write
       actions: write
@@ -64,5 +79,7 @@ jobs:
     with:
       version: ${{ matrix.version }}
       arch: ${{ matrix.arch }}
+      tag: ${{ needs.resolve.outputs.tag }}
+      publish: ${{ needs.resolve.outputs.publish == 'true' }}
       expected_apks: ${{ needs.resolve.outputs.expected_apks }}
       runner: ${{ needs.resolve.outputs.runner }}

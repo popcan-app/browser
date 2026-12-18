@@ -113,22 +113,9 @@ func ResolveLatestStable(data []byte, arches []string) ([]BuildMatrixEntry, erro
 	if len(data) == 0 || len(data) > MaxMetadataBytes {
 		return nil, fmt.Errorf("releases json size must be between 1 and %d bytes", MaxMetadataBytes)
 	}
-	if len(arches) == 0 {
-		return nil, errors.New("at least one arch is required")
-	}
-	cleanArches := make([]string, 0, len(arches))
-	seenArch := map[string]bool{}
-	for _, a := range arches {
-		switch a {
-		case "x86_64", "arm64":
-		default:
-			return nil, fmt.Errorf("unsupported arch %q", a)
-		}
-		if seenArch[a] {
-			return nil, fmt.Errorf("duplicate arch %q", a)
-		}
-		seenArch[a] = true
-		cleanArches = append(cleanArches, a)
+	cleanArches, err := checkArches(arches)
+	if err != nil {
+		return nil, err
 	}
 
 	var rows []dashRelease

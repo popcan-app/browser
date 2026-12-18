@@ -1,0 +1,55 @@
+[
+  {
+    "tag_name": "v1.1.0",
+    "name": "Draft without a Chromium version",
+    "body": "",
+    "draft": true,
+    "assets": []
+  },
+  {
+    "tag_name": "v1.0.1",
+    "name": "Popcan Chromium and WebView v1.0.1 (Chromium 160.0.8195.70)",
+    "body": "Popcan Chromium and WebView v1.0.1.\n\nChromium: 160.0.8195.70\n",
+    "draft": true,
+    "assets": [
+      {"name": "chromium-160.0.8195.70-x86_64.apk"},
+      {"name": "webview-160.0.8195.70-x86_64.apk"},
+      {"name": "SHA256SUMS-x86_64.txt"}
+    ]
+  },
+  {
+    "tag_name": "v1.0.0",
+    "name": "Popcan Chromium and WebView v1.0.0 (Chromium 160.0.8195.60)",
+    "body": "Popcan Chromium and WebView v1.0.0.\n\nChromium: 160.0.8195.60\n",
+    "draft": false,
+    "assets": [
+      {"name": "chromium-160.0.8195.60-x86_64.apk"},
+      {"name": "webview-160.0.8195.60-x86_64.apk"},
+      {"name": "SHA256SUMS-x86_64.txt"},
+      {"name": "SHA256SUMS-x86_64.txt.sigstore.json"},
+      {"name": "chromium-160.0.8195.60-arm64.apk"},
+      {"name": "webview-160.0.8195.60-arm64.apk"},
+      {"name": "SHA256SUMS-arm64.txt"},
+      {"name": "SHA256SUMS-arm64.txt.sigstore.json"}
+    ]
+  },
+  {
+    "tag_name": "160.0.8195.60",
+    "name": "Popcan Chromium and WebView 160.0.8195.60",
+    "body": "Popcan Chromium & Android System WebView `160.0.8195.60`.",
+    "draft": false,
+    "assets": [
+      {"name": "chromium-160.0.8195.60-x86_64.apk"},
+      {"name": "webview-160.0.8195.60-x86_64.apk"}
+    ]
+  },
+  {
+    "tag_name": "160.0.8195.35",
+    "name": "Popcan Chromium and WebView 160.0.8195.35",
+    "body": "",
+    "draft": false,
+    "assets": [
+      {"name": "chromium-160.0.8195.35-arm64.apk"}
+    ]
+  }
+]

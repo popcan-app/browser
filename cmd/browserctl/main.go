@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/popcan-app/browser/internal/recipe"
@@ -34,10 +35,28 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	return runWithInput(ctx, args, os.Stdin, out)
+}
+
+func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: browserctl <check-recipe|check-policies|verify-upstream> [flags] [repo]")
+		return errors.New("usage: browserctl <check-recipe|check-policies|release-tag|verify-upstream> [flags] [repo]")
 	}
 	switch args[0] {
+	case "release-tag":
+		fs := flag.NewFlagSet("release-tag", flag.ContinueOnError)
+		versionFile := fs.String("version-file", "VERSION", "path to the recipe line file (MAJOR.MINOR)")
+		chromium := fs.String("chromium", "", "Chromium version being built")
+		arches := fs.String("arches", "x86_64,arm64", "comma-separated architectures the release must carry")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		plan, err := releaseTag(*versionFile, *chromium, *arches, in)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "tag=%s\naction=%s\n", plan.Tag, plan.Action)
+		return nil
 	case "check-policies":
 		fs := flag.NewFlagSet("check-policies", flag.ContinueOnError)
 		metaPath := fs.String("metadata", "", "path to a Chromium policy-metadata JSON file")
@@ -96,6 +115,39 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
+}
+
+func releaseTag(versionFile, chromium, arches string, in io.Reader) (recipe.ReleasePlan, error) {
+	lineData, err := readBounded(versionFile, recipe.MaxRecipeLineBytes)
+	if err != nil {
+		return recipe.ReleasePlan{}, err
+	}
+	line, err := recipe.ParseRecipeLine(lineData)
+	if err != nil {
+		return recipe.ReleasePlan{}, fmt.Errorf("%s: %w", versionFile, err)
+	}
+	data, err := io.ReadAll(io.LimitReader(in, int64(recipe.MaxReleasesBytes)+1))
+	if err != nil {
+		return recipe.ReleasePlan{}, fmt.Errorf("read releases: %w", err)
+	}
+	releases, err := recipe.ParseReleases(data)
+	if err != nil {
+		return recipe.ReleasePlan{}, err
+	}
+	return recipe.PlanRelease(line, chromium, strings.Split(arches, ","), releases)
+}
+
+func readBounded(path string, limit int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return data, nil
 }
 
 func checkPolicies(metaPath string, version int) ([]recipe.PolicySupport, error) {

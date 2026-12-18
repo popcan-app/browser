@@ -2,11 +2,14 @@
 set -euo pipefail
 
 version=${1:?version}
+tag=${2:?tag}
 release=$(curl -fsS "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Android&num=100" | jq -c --arg v "$version" 'map(select(.version == $v)) | .[0] // {}')
 released=$(jq -r '.time // empty | ./1000 | todate' <<<"$release")
 
 cat <<NOTES
-Popcan Chromium & Android System WebView \`$version\` (Android Stable: ${released:-unknown}).
+Popcan Chromium & Android System WebView \`$tag\`, built from Chromium \`$version\` (Android Stable: ${released:-unknown}).
+
+Chromium: $version
 
 Built from upstream tag [\`$version\`](https://chromium.googlesource.com/chromium/src/+/refs/tags/$version) for 64-bit \`x86_64\` and \`arm64\` with Popcan's lightweight build configuration and patches:
 - Root/shell-only WebView DevTools on \`user\` builds (\`app.popcan.webview.SHELL_DEVTOOLS\`)

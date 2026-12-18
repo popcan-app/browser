@@ -26,8 +26,8 @@ jobs:
     steps:
       - run: |
           since=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
-          gh api "repos/$GH_REPO/actions/workflows/build.yml/runs?status=failure&per_page=100" \
-            --jq ".workflow_runs[] | select(.run_attempt < $ATTEMPTS and .updated_at > \"$since\") | \"\(.id) \(.run_attempt)\"" \
+          gh api "repos/$GH_REPO/actions/workflows/build.yml/runs?branch=main&status=failure&per_page=100" \
+            --jq ".workflow_runs[] | select(.head_branch == \"main\" and .run_attempt < $ATTEMPTS and .updated_at > \"$since\") | \"\(.id) \(.run_attempt)\"" \
             | while read -r id attempt; do
                 echo "rerunning the failed jobs of run $id (attempt $attempt)"
                 gh run rerun "$id" --failed || echo "::warning::run $id could not be rerun"

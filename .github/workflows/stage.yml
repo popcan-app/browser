@@ -9,6 +9,12 @@ on:
       arch:
         type: string
         required: true
+      tag:
+        type: string
+        default: ""
+      publish:
+        type: boolean
+        default: false
       first:
         type: boolean
         default: false
@@ -38,6 +44,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       ARCH: ${{ inputs.arch }}
+      TAG: ${{ inputs.tag }}
       EXPECTED_APKS: ${{ inputs.expected_apks }}
       ARTIFACT: out-${{ inputs.version }}-${{ inputs.arch }}
       GH_TOKEN: ${{ github.token }}
@@ -57,16 +64,37 @@ jobs:
 
       - name: Skip if already released
         id: existing
-        if: inputs.first
+        if: inputs.first && inputs.publish
         run: |
-          rel=$(gh api "repos/$GH_REPO/releases?per_page=30" \
-            --jq "[.[] | select(.tag_name == \"$VERSION\")] | sort_by(.id) | .[0] // empty")
+          find_rel() {
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG)' \
+              | jq -cs 'sort_by(.id) | .[0] // empty'
+          }
+          check_rel() {
+            [[ -z $1 ]] || jq -e --arg v "$VERSION" '.name | endswith("(Chromium " + $v + ")")' <<<"$1" >/dev/null || {
+              echo "release $TAG exists for another Chromium version" >&2
+              exit 1
+            }
+          }
+          latest_flag() {
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name' \
+              | jq -Rrs --arg t "$TAG" '
+                  def v: ltrimstr("v") | split(".") | map(tonumber);
+                  [split("\n")[] | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] as $tags
+                  | if ([$tags[] | select((v) > ($t | v))] | length) == 0 then "--latest" else "--latest=false" end'
+          }
+          count_apks() {
+            gh api --paginate "repos/$GH_REPO/releases/$1/assets?per_page=100" --jq '.[].name' \
+              | grep -cE "^(chromium|webview)-${VERSION//./\\.}-[a-z0-9_]+\\.apk$" || true
+          }
+          rel=$(find_rel)
+          check_rel "$rel"
           if [[ -n $rel ]] && jq -e --arg c "chromium-$VERSION-$ARCH.apk" --arg w "webview-$VERSION-$ARCH.apk" \
             '([.assets[].name] | index($c) != null) and ([.assets[].name] | index($w) != null)' <<<"$rel" >/dev/null; then
             if [[ $(jq -r '.draft' <<<"$rel") == true ]]; then
-              apk_count=$(jq '[.assets[] | select(.name | endswith(".apk"))] | length' <<<"$rel")
+              apk_count=$(count_apks "$(jq -r .id <<<"$rel")")
               if (( apk_count >= EXPECTED_APKS )); then
-                gh release edit "$VERSION" --draft=false --latest || true
+                gh release edit "$TAG" --draft=false "$(latest_flag)" || true
               fi
             fi
             echo "done=true" >>"$GITHUB_OUTPUT"
@@ -172,10 +200,18 @@ jobs:
         run: |
           recipe/scripts/package.sh "$VERSION" "$ARCH" dist
           cosign sign-blob --yes --bundle "dist/SHA256SUMS-$ARCH.txt.sigstore.json" "dist/SHA256SUMS-$ARCH.txt"
-          recipe/scripts/notes.sh "$VERSION" >notes.md
+
+      - name: Upload APKs
+        if: steps.build.outputs.done == 'true' && !inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks-${{ inputs.version }}-${{ inputs.arch }}
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
 
       - name: Attest build provenance
-        if: steps.build.outputs.done == 'true'
+        if: steps.build.outputs.done == 'true' && inputs.publish
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -183,30 +219,52 @@ jobs:
             dist/SHA256SUMS-${{ inputs.arch }}.txt
 
       - name: Publish
-        if: steps.build.outputs.done == 'true'
+        if: steps.build.outputs.done == 'true' && inputs.publish
         env:
           RUNNER_ENV: ${{ runner.environment }}
         run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid release tag '$TAG'" >&2; exit 1; }
+          recipe/scripts/notes.sh "$VERSION" "$TAG" >notes.md
+          find_rel() {
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == env.TAG)' \
+              | jq -cs 'sort_by(.id) | .[0] // empty'
+          }
+          check_rel() {
+            [[ -z $1 ]] || jq -e --arg v "$VERSION" '.name | endswith("(Chromium " + $v + ")")' <<<"$1" >/dev/null || {
+              echo "release $TAG exists for another Chromium version" >&2
+              exit 1
+            }
+          }
+          latest_flag() {
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false) | .tag_name' \
+              | jq -Rrs --arg t "$TAG" '
+                  def v: ltrimstr("v") | split(".") | map(tonumber);
+                  [split("\n")[] | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] as $tags
+                  | if ([$tags[] | select((v) > ($t | v))] | length) == 0 then "--latest" else "--latest=false" end'
+          }
+          count_apks() {
+            gh api --paginate "repos/$GH_REPO/releases/$1/assets?per_page=100" --jq '.[].name' \
+              | grep -cE "^(chromium|webview)-${VERSION//./\\.}-[a-z0-9_]+\\.apk$" || true
+          }
           published_ok=false
           for n in 1 2 3 4 5; do
-            rel=$(gh api "repos/$GH_REPO/releases?per_page=30" \
-              --jq "[.[] | select(.tag_name == \"$VERSION\")] | sort_by(.id) | .[0] // empty")
+            rel=$(find_rel)
             if [[ -z $rel && $ARCH != x86_64 ]]; then
               sleep 15
-              rel=$(gh api "repos/$GH_REPO/releases?per_page=30" \
-                --jq "[.[] | select(.tag_name == \"$VERSION\")] | sort_by(.id) | .[0] // empty")
+              rel=$(find_rel)
             fi
+            check_rel "$rel"
             if [[ -z $rel ]]; then
               created_id=$(gh api -X POST "repos/$GH_REPO/releases" \
-                -f tag_name="$VERSION" \
+                -f tag_name="$TAG" \
                 -f target_commitish="$GITHUB_SHA" \
-                -f name="Popcan Chromium and WebView $VERSION" \
+                -f name="Popcan Chromium and WebView $TAG (Chromium $VERSION)" \
                 -f body="$(cat notes.md)" \
                 -F draft=true \
                 --jq '.id' || true)
               sleep 3
-              rel=$(gh api "repos/$GH_REPO/releases?per_page=30" \
-                --jq "[.[] | select(.tag_name == \"$VERSION\")] | sort_by(.id) | .[0] // empty")
+              rel=$(find_rel)
+              check_rel "$rel"
               winner_id=$(jq -r '.id // empty' <<<"$rel")
               if [[ -n $created_id && -n $winner_id && $created_id != "$winner_id" ]]; then
                 gh api -X DELETE "repos/$GH_REPO/releases/$created_id" || true
@@ -224,16 +282,15 @@ jobs:
                 published_ok=true
                 break
               fi
-              echo "release $VERSION is already published and immutable without $ARCH assets" >&2
+              echo "release $TAG is already published and immutable without $ARCH assets" >&2
               exit 1
             fi
-            gh release upload "$VERSION" dist/*.apk "dist/SHA256SUMS-$ARCH.txt" "dist/SHA256SUMS-$ARCH.txt.sigstore.json" --clobber || {
+            gh release upload "$TAG" dist/*.apk "dist/SHA256SUMS-$ARCH.txt" "dist/SHA256SUMS-$ARCH.txt.sigstore.json" --clobber || {
               sleep $((n * 30)); continue
             }
-            apk_count=$(gh api "repos/$GH_REPO/releases/$rel_id/assets?per_page=100" \
-              --jq '[.[] | select(.name | endswith(".apk"))] | length')
+            apk_count=$(count_apks "$rel_id")
             if (( apk_count >= EXPECTED_APKS )); then
-              gh release edit "$VERSION" --draft=false --latest || {
+              gh release edit "$TAG" --draft=false "$(latest_flag)" || {
                 draft_now=$(gh api "repos/$GH_REPO/releases/$rel_id" --jq '.draft' || echo true)
                 if [[ $draft_now == false ]]; then
                   published_ok=true
@@ -246,6 +303,8 @@ jobs:
             break
           done
           [[ $published_ok == true ]]
-          if [[ $RUNNER_ENV == self-hosted ]]; then
-            rm -rf "chromium/src/out/$ARCH" dist notes.md
-          fi
+
+      - name: Clean self-hosted runner
+        if: steps.build.outputs.done == 'true' && runner.environment == 'self-hosted'
+        run: |
+          rm -rf "chromium/src/out/$ARCH" dist notes.md

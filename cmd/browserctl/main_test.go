@@ -60,3 +60,56 @@ func TestCheckPolicies(t *testing.T) {
 		t.Fatalf("expected unsupported report, got: %q", out2.String())
 	}
 }
+
+func TestReleaseTag(t *testing.T) {
+	dir := t.TempDir()
+	versionFile := filepath.Join(dir, "VERSION")
+	if err := os.WriteFile(versionFile, []byte("1.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "internal", "recipe", "testdata", "releases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		chromium string
+		arches   string
+		want     string
+		fails    bool
+	}{
+		{"160.0.8195.60", "x86_64,arm64", "tag=v1.0.0\naction=skip\n", false},
+		{"160.0.8195.70", "x86_64,arm64", "tag=v1.0.1\naction=resume\n", false},
+		{"160.0.8195.80", "x86_64,arm64", "tag=v1.0.2\naction=create\n", false},
+		{"160.0.8195.80", "x86_64,", "", true},
+		{"latest", "x86_64,arm64", "", true},
+	}
+	for _, tt := range tests {
+		var out bytes.Buffer
+		err := runWithInput(context.Background(), []string{"release-tag", "--version-file", versionFile, "--chromium", tt.chromium, "--arches", tt.arches}, bytes.NewReader(fixture), &out)
+		if tt.fails {
+			if err == nil {
+				t.Errorf("%s %s: expected error", tt.chromium, tt.arches)
+			}
+			continue
+		}
+		if err != nil || out.String() != tt.want {
+			t.Errorf("%s: got %q, %v; want %q", tt.chromium, out.String(), err, tt.want)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := runWithInput(context.Background(), []string{"release-tag", "--version-file", filepath.Join("..", "..", "VERSION"), "--chromium", "160.0.8195.60"}, strings.NewReader("[]"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "tag=v") || !strings.HasSuffix(out.String(), ".0\naction=create\n") {
+		t.Fatalf("repository VERSION: got %q", out.String())
+	}
+
+	bad := filepath.Join(dir, "BAD")
+	if err := os.WriteFile(bad, []byte("1.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithInput(context.Background(), []string{"release-tag", "--version-file", bad, "--chromium", "160.0.8195.60"}, strings.NewReader("[]"), &out); err == nil {
+		t.Fatal("expected error on malformed VERSION")
+	}
+}
