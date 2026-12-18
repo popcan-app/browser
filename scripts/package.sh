@@ -32,6 +32,25 @@ if [[ -n ${POPCAN_SIGNING_KEY_PK8_B64:-} && -n ${POPCAN_SIGNING_CERT_PEM_B64:-} 
   trap 'rm -rf "$sigdir"' EXIT
   printf '%s' "$POPCAN_SIGNING_KEY_PK8_B64" | base64 -d >"$sigdir/key.pk8"
   printf '%s' "$POPCAN_SIGNING_CERT_PEM_B64" | base64 -d >"$sigdir/cert.pem"
+  python3 - "$dest/chromium-$version-$arch.apk" "$abi" <<'PY'
+import os, sys, zipfile
+apk, abi = sys.argv[1], sys.argv[2]
+keep = {"libchrome.so", "libchromium_android_linker.so", "libcrashpad_handler_trampoline.so"}
+drop = {"libimpress_api_jni.so", "libandroidx.xr.arcore.openxr.so", "libandroidx.xr.runtime.openxr.so", "libarcore_sdk_c.so", "libarcore_sdk_jni.so"}
+src = zipfile.ZipFile(apk)
+libs = {i.filename.rsplit("/", 1)[1] for i in src.infolist() if i.filename.startswith(f"lib/{abi}/")}
+assert not libs - keep - drop, f"{apk}: unknown native libraries {sorted(libs - keep - drop)}"
+assert drop <= libs, f"{apk}: expected XR libraries missing {sorted(drop - libs)}"
+assert keep <= libs, f"{apk}: required libraries missing {sorted(keep - libs)}"
+tmp = apk + ".stripped"
+with zipfile.ZipFile(tmp, "w") as out:
+    for i in src.infolist():
+        if i.filename.startswith(f"lib/{abi}/") and i.filename.rsplit("/", 1)[1] in drop:
+            continue
+        out.writestr(i, src.read(i), compress_type=i.compress_type)
+src.close()
+os.replace(tmp, apk)
+PY
   for f in "$dest/chromium-$version-$arch.apk" "$dest/webview-$version-$arch.apk"; do
     "$zipalign" -p -f 4 "$f" "$f.aligned"
     mv "$f.aligned" "$f"

@@ -1,0 +1,22 @@
+diff --git a/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java b/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java
+index ffa64d8ceb88c85663b29ca1506723df41668dcc..f19cad897a8aa066a4031925f786293474ee3708 100644
+--- a/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java
++++ b/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java
+@@ -33,6 +33,7 @@ public class AutofillClientProviderUtils {
+     private static final String TAG = "AutofillClientProviderUtils";
+ 
+     private static final String AWG_PACKAGE_NAME = "com.google.android.gms";
++    private static final String POPCAN_PACKAGE_NAME = "app.popcan.device";
+     private static @Nullable Integer sAndroidAutofillFrameworkAvailabilityForTesting;
+     private static @Nullable String sAndroidAutofillServicePackageNameForTesting;
+ 
+@@ -105,6 +106,9 @@ public class AutofillClientProviderUtils {
+         if (AWG_PACKAGE_NAME.equals(autofillServicePackage)) {
+             return AndroidAutofillAvailabilityStatus.ANDROID_AUTOFILL_SERVICE_IS_GOOGLE;
+         }
++        if (POPCAN_PACKAGE_NAME.equals(autofillServicePackage)) {
++            return AndroidAutofillAvailabilityStatus.AVAILABLE;
++        }
+         // If the user explicitly chose the current Autofill Service before, use it again. The
+         // browser may default to built-in Autofill while the preferred provider is unavailable.
+         String storedPackage =

@@ -59,6 +59,7 @@ enable_arcore = false
 enable_openxr = false
 enable_cardboard = false
 enable_remoting = false
+enable_pseudolocales = false
 safe_browsing_mode = 2
 EOF
 `)
@@ -73,6 +74,11 @@ EOF
 	bad := strings.Replace(string(args), "enable_dav1d_decoder = true", "enable_dav1d_decoder = false", 1)
 	if err := ValidateArgsGN([]byte(bad)); err == nil {
 		t.Fatal("expected ValidateArgsGN to reject disabled dav1d decoder")
+	}
+
+	noPseudo := strings.Replace(string(args), "enable_pseudolocales = false\n", "", 1)
+	if err := ValidateArgsGN([]byte(noPseudo)); err == nil {
+		t.Fatal("expected ValidateArgsGN to require enable_pseudolocales = false")
 	}
 }
 

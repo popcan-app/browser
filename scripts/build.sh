@@ -47,6 +47,7 @@ enable_arcore = false
 enable_openxr = false
 enable_cardboard = false
 enable_remoting = false
+enable_pseudolocales = false
 safe_browsing_mode = 2
 EOF
   if [[ -n ${SCCACHE_BUCKET:-}${SCCACHE_DIR:-} ]] && command -v sccache >/dev/null; then
