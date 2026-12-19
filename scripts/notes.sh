@@ -17,11 +17,9 @@ Built from upstream tag [\`$version\`](https://chromium.googlesource.com/chromiu
 - Idle-aware BeginFrame throttling (\`debug.popcan.hwc.idle\`, \`debug.popcan.browser.fps\`)
 - Per-window persistent slot profiles (\`app.popcan.browser.SLOT\`) and \`displayId\` target metadata
 - Trust for \`/dev/.popcan-ca-user\` certificates across clone users
-- Trichrome: Chromium and WebView share one native library from \`org.chromium.trichromelibrary\`
 
 | Asset | Package |
 | --- | --- |
-| \`trichrome-library-$version-<arch>.apk\` | \`org.chromium.trichromelibrary\` (install first) |
 | \`chromium-$version-<arch>.apk\` | \`org.chromium.chrome\` |
 | \`webview-$version-<arch>.apk\` | \`com.android.webview\` |
 | \`SHA256SUMS-<arch>.txt\` | Checksums |

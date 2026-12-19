@@ -49,8 +49,6 @@ enable_cardboard = false
 enable_remoting = false
 enable_pseudolocales = false
 safe_browsing_mode = 2
-trichrome_library_package = "org.chromium.trichromelibrary"
-trichrome_certdigest = "4871ef537b081d9d6eae6aec353d7eac91df3a75c8485b3a3b6ffa49ce06c334"
 EOF
   if [[ -n ${SCCACHE_BUCKET:-}${SCCACHE_DIR:-} ]] && command -v sccache >/dev/null; then
     echo 'cc_wrapper = "sccache"' >>"$out/args.gn"
@@ -65,7 +63,7 @@ elif [[ -f .popcan-ready ]] && { [[ ! -f $out/.popcan-ready ]] || ! cmp -s .popc
   cp .popcan-ready "$out/.popcan-ready"
 fi
 
-targets=(trichrome_library_64_apk trichrome_chrome_64_apk trichrome_webview_64_apk)
+targets=(chrome_public_apk system_webview_64_apk)
 if ((limit > 0)); then
   timeout --signal=INT --kill-after=10m "$limit" autoninja -C "$out" "${targets[@]}"
 else

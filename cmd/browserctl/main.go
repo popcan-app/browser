@@ -20,12 +20,10 @@ import (
 )
 
 const (
-	defaultChromiumTag          = "160.0.8195.60"
+	defaultChromiumTag          = "160.0.8195.35"
 	maxUpstreamFile             = 8 << 20
 	defaultPolicyAndroidVersion = 160
 )
-
-var upstreamBase = "https://chromium.googlesource.com/chromium/src"
 
 var validTagPattern = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4}$`)
 
@@ -188,13 +186,6 @@ func checkRecipe(root string) ([]string, error) {
 	if err := recipe.ValidateArgsGN(argsGN); err != nil {
 		return nil, err
 	}
-	targets, err := recipe.ExtractBuildTargets(buildData)
-	if err != nil {
-		return nil, err
-	}
-	if err := recipe.ValidateBuildTargets(targets); err != nil {
-		return nil, err
-	}
 	patches, err := loadPatches(root)
 	if err != nil {
 		return nil, err
@@ -220,25 +211,13 @@ func loadPatches(root string) ([]recipe.PatchFile, error) {
 }
 
 func verifyUpstream(ctx context.Context, root, tag string, client *http.Client) ([]string, error) {
-	if _, err := checkRecipe(root); err != nil {
+	files, err := checkRecipe(root)
+	if err != nil {
 		return nil, err
 	}
 	patches, err := loadPatches(root)
 	if err != nil {
 		return nil, err
-	}
-	files, created, err := recipe.ValidatePatchSetFiles(patches)
-	if err != nil {
-		return nil, err
-	}
-	for _, rel := range created {
-		status, err := upstreamStatus(ctx, client, tag, rel)
-		if err != nil {
-			return nil, err
-		}
-		if status != http.StatusNotFound {
-			return nil, fmt.Errorf("%s is created by a patch but upstream %s answers HTTP %d for it", rel, tag, status)
-		}
 	}
 	stage, err := os.MkdirTemp("", "browserctl-upstream-*")
 	if err != nil {
@@ -247,7 +226,8 @@ func verifyUpstream(ctx context.Context, root, tag string, client *http.Client) 
 	defer os.RemoveAll(stage)
 
 	for _, rel := range files {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstreamURL(tag, rel), nil)
+		rawURL := fmt.Sprintf("https://chromium.googlesource.com/chromium/src/+/refs/tags/%s/%s?format=TEXT", tag, rel)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -298,20 +278,4 @@ func verifyUpstream(ctx context.Context, root, tag string, client *http.Client) 
 		}
 	}
 	return files, nil
-}
-
-func upstreamURL(tag, rel string) string {
-	return fmt.Sprintf("%s/+/refs/tags/%s/%s?format=TEXT", upstreamBase, tag, rel)
-}
-
-func upstreamStatus(ctx context.Context, client *http.Client, tag, rel string) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, upstreamURL(tag, rel), nil)
-	if err != nil {
-		return 0, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("probe %s: %w", rel, err)
-	}
-	return resp.StatusCode, resp.Body.Close()
 }

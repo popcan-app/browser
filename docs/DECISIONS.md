@@ -118,3 +118,9 @@ Standalone `chrome_public_apk` and `system_webview_64_apk` each carry a full cop
 - `browserctl verify-upstream` now accepts patches that create files and checks those files are absent at the upstream tag; `ValidatePatchSetFiles` rejects creating a file twice, after another patch touched it, or with hunks not starting at `-0,0`.
 
 Rollback: `v1.0.0` stays published; the device can pin it. Reverting this decision means dropping `08-trichrome.patch`, restoring the two standalone targets and the two-APK completeness rule, and bumping `VERSION`.
+
+## 20. Trichrome dropped, standalone APKs restored (2026-12-19)
+
+Supersedes Decision 19; Decision 1 applies again.
+
+Decided by the maintainer before any Trichrome release was built: upstream public Chromium removed the Trichrome targets in 160, and GrapheneOS Vanadium now ships a standalone WebView instead of Trichrome. Carrying `patches/08-trichrome.patch` against every Chromium update costs more than the disk and shared-page savings it buys, which the device memory work covers in other ways. `08-trichrome.patch`, `scripts/trichrome.py` and its test are removed, the two standalone targets and the two-APK release rule are back, and `VERSION` returns to `1.0`. No `v1.1.*` release exists, so `v1.0.0` remains the current release.
