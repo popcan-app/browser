@@ -4,15 +4,15 @@ Read [docs/RULES.md](docs/RULES.md) first: the rules of every popcan-app reposit
 
 `popcan-app/browser` builds patched latest-Stable Chromium and Android System WebView APKs for 64-bit Android (`x86_64` and `arm64`) used by `popcan-app/device`. It builds from official Chromium release tags with Popcan patches and an `args.gn` diet that lowers CPU, RAM, and disk usage while preserving web compatibility. It never embeds secrets, Google proprietary services, or legacy external build references.
 
-Status: repository structure, recipe checker (`browserctl`), build scripts, hardened workflows, and Chromium 160 patches are initialized and verified against upstream tag `160.0.8195.35`. Run `make check` before considering a change done.
+Status: repository structure, recipe checker (`browserctl`), build scripts, hardened workflows, and Chromium 160 patches are initialized and verified against upstream tag `160.0.8195.60`. Releases are a Trichrome set (Chromium, WebView, Trichrome library) since `v1.1.0`; the set has not yet been booted on a device by this repository. Run `make check` before considering a change done.
 
 ## Layout
 
 - `cmd/browserctl`: CLI composition root checking recipe invariants locally (`check-recipe`), A1 policy names against policy metadata (`check-policies`), picking the release tag (`release-tag`), and patches against upstream Chromium tags (`verify-upstream`)
 - `internal/recipe`: pure parsers and validators for ChromiumDash metadata, GitHub release metadata, `args.gn`, and unified diff patches
 - `VERSION`: the recipe line `MAJOR.MINOR` of release tags `v<MAJOR>.<MINOR>.<PATCH>` (docs/DECISIONS.md 18); bump it by hand to re-ship a recipe change for an already released Chromium version
-- `patches/`: ordered Chromium source patches (`01-*.patch` .. `06-*.patch`) applied on top of clean upstream release tags
-- `scripts/`: Android Chromium fetch, patch, build, package, and signing scripts; `check-cla.sh`, `check-fast.sh`, `fuzz.sh`, and `siblings-refs.sh` are synced from formula
+- `patches/`: ordered Chromium source patches (`01-*.patch` .. `08-*.patch`; `08-trichrome.patch` restores the Trichrome targets upstream removed) applied on top of clean upstream release tags
+- `scripts/`: Android Chromium fetch, patch, build, package, and signing scripts (`trichrome.py` checks the release set's manifests, tested by `trichrome_test.py` in `make check`); `check-cla.sh`, `check-fast.sh`, `fuzz.sh`, and `siblings-refs.sh` are synced from formula
 - `docs/`: repository documents (`RULES.md`, `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `QUESTIONS.md`)
 
 Go module `github.com/popcan-app/browser`.

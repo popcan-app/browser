@@ -13,7 +13,7 @@ import (
 func TestVerifyUpstreamTag160(t *testing.T) {
 	root := filepath.Join("..", "..")
 	var out bytes.Buffer
-	if err := run(context.Background(), []string{"verify-upstream", "--tag", "160.0.8195.35", root}, &out); err != nil {
+	if err := run(context.Background(), []string{"verify-upstream", "--tag", "160.0.8195.60", root}, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "applied") {

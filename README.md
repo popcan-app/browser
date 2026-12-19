@@ -1,6 +1,6 @@
 # Popcan Browser (Chromium & Android System WebView)
 
-Builds lightweight **Android Stable** releases of **Chromium** (`org.chromium.chrome`) and **Android System WebView** (`com.android.webview`) for `x86_64` and `arm64` (`64-bit`), tuned for multi-agent Popcan Android devices (`github.com/popcan-app/device`).
+Builds lightweight **Android Stable** releases of **Chromium** (`org.chromium.chrome`) and **Android System WebView** (`com.android.webview`) for `x86_64` and `arm64` (`64-bit`) as a Trichrome set: both apps load one shared native library from the static library `org.chromium.trichromelibrary`, tuned for multi-agent Popcan Android devices (`github.com/popcan-app/device`).
 
 This repository's scripts, patches, and Go verification tooling are open-source under the Apache License, Version 2.0 ([LICENSE](LICENSE)). The built APKs distribute Chromium open-source code under Chromium's BSD-style license and third-party notices ([NOTICE](NOTICE)).
 
@@ -16,7 +16,7 @@ This repository's scripts, patches, and Go verification tooling are open-source 
 
 ## Releases
 
-Releases are tagged with Popcan's own version `v<MAJOR>.<MINOR>.<PATCH>`, while the APKs inside keep the Chromium version: release `v1.0.0` carries `chromium-160.0.8195.60-x86_64.apk`, `webview-160.0.8195.60-x86_64.apk` and `SHA256SUMS-x86_64.txt`. The release name ends in `(Chromium <version>)` and the notes hold a `Chromium: <version>` line. `VERSION` holds the recipe line `MAJOR.MINOR`; bump it to ship a recipe change for a Chromium version that is already released. Only `main` publishes; other branches and runs with `publish: false` upload the APKs as a workflow artifact. Older releases tagged with a Chromium version (`160.0.8195.35`, `160.0.8195.60`) stay as they are.
+Releases are tagged with Popcan's own version `v<MAJOR>.<MINOR>.<PATCH>`, while the APKs inside keep the Chromium version: release `v1.0.0` carries `chromium-160.0.8195.60-x86_64.apk`, `webview-160.0.8195.60-x86_64.apk` and `SHA256SUMS-x86_64.txt`. Since `v1.1.0` each architecture also carries `trichrome-library-<version>-<arch>.apk`; install it before the two apps, which declare it with `uses-static-library` pinned to its `versionCode` and to the Popcan release certificate. The release name ends in `(Chromium <version>)` and the notes hold a `Chromium: <version>` line. `VERSION` holds the recipe line `MAJOR.MINOR`; bump it to ship a recipe change for a Chromium version that is already released. Only `main` publishes; other branches and runs with `publish: false` upload the APKs as a workflow artifact. Older releases tagged with a Chromium version (`160.0.8195.35`, `160.0.8195.60`) stay as they are.
 
 ## Local commands
 

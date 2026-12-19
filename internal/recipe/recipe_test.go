@@ -61,6 +61,8 @@ enable_cardboard = false
 enable_remoting = false
 enable_pseudolocales = false
 safe_browsing_mode = 2
+trichrome_library_package = "org.chromium.trichromelibrary"
+trichrome_certdigest = "4871ef537b081d9d6eae6aec353d7eac91df3a75c8485b3a3b6ffa49ce06c334"
 EOF
 `)
 	args, err := ExtractArgsGN(script)
@@ -79,6 +81,51 @@ EOF
 	noPseudo := strings.Replace(string(args), "enable_pseudolocales = false\n", "", 1)
 	if err := ValidateArgsGN([]byte(noPseudo)); err == nil {
 		t.Fatal("expected ValidateArgsGN to require enable_pseudolocales = false")
+	}
+
+	debugKey := strings.Replace(string(args), PopcanCertDigest, "32a2fc74d731105859e5a85df16d95f102d85b22099b8064c5d8915c61dad1e0", 1)
+	if err := ValidateArgsGN([]byte(debugKey)); err == nil {
+		t.Fatal("expected ValidateArgsGN to reject a certdigest other than the release key")
+	}
+	noLibrary := strings.Replace(string(args), "trichrome_library_package = \"org.chromium.trichromelibrary\"\n", "", 1)
+	if err := ValidateArgsGN([]byte(noLibrary)); err == nil {
+		t.Fatal("expected ValidateArgsGN to require the Trichrome library package")
+	}
+}
+
+func TestExtractBuildTargets(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+		valid  bool
+		fails  bool
+	}{
+		{"trichrome", "x=1\ntargets=(trichrome_library_64_apk trichrome_chrome_64_apk trichrome_webview_64_apk)\n", true, false},
+		{"standalone", "targets=(chrome_public_apk system_webview_64_apk)\n", false, false},
+		{"missing library", "targets=(trichrome_chrome_64_apk trichrome_webview_64_apk)\n", false, false},
+		{"reordered", "targets=(trichrome_chrome_64_apk trichrome_library_64_apk trichrome_webview_64_apk)\n", false, false},
+		{"extra", "targets=(trichrome_library_64_apk trichrome_chrome_64_apk trichrome_webview_64_apk chrome_public_apk)\n", false, false},
+		{"none", "echo hi\n", false, true},
+		{"twice", "targets=(a)\ntargets=(b)\n", false, true},
+		{"unclosed", "targets=(a\nb)\n", false, true},
+		{"empty", "", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ExtractBuildTargets([]byte(tt.script))
+			if tt.fails {
+				if err == nil {
+					t.Fatalf("expected error, got %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ValidateBuildTargets(got); (err == nil) != tt.valid {
+				t.Fatalf("ValidateBuildTargets(%v) = %v, want valid=%v", got, err, tt.valid)
+			}
+		})
 	}
 }
 
@@ -114,6 +161,39 @@ func TestValidatePatchSet(t *testing.T) {
 	}
 	if _, err := ValidatePatchSet([]PatchFile{traversal}); err == nil {
 		t.Fatal("expected traversal patch to fail")
+	}
+}
+
+func TestValidatePatchSetCreatedFiles(t *testing.T) {
+	create := func(name, path string) PatchFile {
+		return PatchFile{Name: name, Content: []byte("diff --git a/" + path + " b/" + path + "\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/" + path + "\n@@ -0,0 +1,2 @@\n+a\n+b\n")}
+	}
+	modify := func(name, path string) PatchFile {
+		return PatchFile{Name: name, Content: []byte("--- a/" + path + "\n+++ b/" + path + "\n@@ -1 +1 @@\n-a\n+b\n")}
+	}
+	upstream, created, err := ValidatePatchSetFiles([]PatchFile{modify("01.patch", "net/x.cc"), create("02.patch", "chrome/new.gni"), modify("03.patch", "chrome/new.gni")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(upstream, []string{"net/x.cc"}) || !slices.Equal(created, []string{"chrome/new.gni"}) {
+		t.Fatalf("upstream %v, created %v", upstream, created)
+	}
+
+	rejects := map[string][]PatchFile{
+		"create twice":          {create("01.patch", "a.gni"), create("02.patch", "a.gni")},
+		"create existing":       {modify("01.patch", "a.gni"), create("02.patch", "a.gni")},
+		"create traversal":      {create("01.patch", "../a.gni")},
+		"create absolute":       {create("01.patch", "/etc/a")},
+		"delete":                {{Name: "01.patch", Content: []byte("--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n")}},
+		"create from non-null":  {{Name: "01.patch", Content: []byte("--- /dev/zero\n+++ b/x\n@@ -0,0 +1 @@\n+a\n")}},
+		"create count mismatch": {{Name: "01.patch", Content: []byte("--- /dev/null\n+++ b/x\n@@ -0,0 +1,3 @@\n+a\n")}},
+		"create with old lines": {{Name: "01.patch", Content: []byte("--- /dev/null\n+++ b/x\n@@ -1 +1 @@\n-a\n+a\n")}},
+		"create twice in one":   {{Name: "01.patch", Content: []byte("--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n")}},
+	}
+	for name, set := range rejects {
+		if _, _, err := ValidatePatchSetFiles(set); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
 	}
 }
 
@@ -239,8 +319,19 @@ func FuzzValidateArgsGN(f *testing.F) {
 	})
 }
 
+func FuzzExtractBuildTargets(f *testing.F) {
+	f.Add([]byte("targets=(trichrome_library_64_apk trichrome_chrome_64_apk trichrome_webview_64_apk)\n"))
+	f.Add([]byte("targets=(\n"))
+	f.Fuzz(func(_ *testing.T, data []byte) {
+		if targets, err := ExtractBuildTargets(data); err == nil {
+			_ = ValidateBuildTargets(targets)
+		}
+	})
+}
+
 func FuzzValidatePatchSet(f *testing.F) {
 	f.Add([]byte("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"))
+	f.Add([]byte("--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n"))
 	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = ValidatePatchSet([]PatchFile{{Name: "fuzz.patch", Content: data}})
 	})

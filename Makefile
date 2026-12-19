@@ -18,6 +18,7 @@ vet:
 
 test:
 	$(GO) test -race ./...
+	python3 -I -B scripts/trichrome_test.py
 
 cross:
 	GOOS=linux GOARCH=amd64 $(GO) vet ./...

@@ -59,7 +59,7 @@ var (
 	releaseTagPattern  = regexp.MustCompile(`^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,4})$`)
 	releaseNamePattern = regexp.MustCompile(`\(Chromium ([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4})\)$`)
 	releaseNotePattern = regexp.MustCompile(`(?m)^Chromium: ([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4})\r?$`)
-	releaseAssetRegexp = regexp.MustCompile(`^(?:chromium|webview)-([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4})-(?:x86_64|arm64)\.apk$`)
+	releaseAssetRegexp = regexp.MustCompile(`^(?:chromium|webview|trichrome-library)-([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,5}\.[0-9]{1,4})-(?:x86_64|arm64)\.apk$`)
 )
 
 func ParseRecipeLine(data []byte) (RecipeLine, error) {
@@ -200,6 +200,18 @@ func releasePatch(line RecipeLine, tag string) (int, bool) {
 	return patch, err == nil
 }
 
+// ReleaseAPKs lists the APK assets a release carries for one Chromium version
+// and architecture.
+func ReleaseAPKs(chromium, arch string) []string {
+	out := make([]string, 0, len(releaseAPKKinds))
+	for _, kind := range releaseAPKKinds {
+		out = append(out, kind+"-"+chromium+"-"+arch+".apk")
+	}
+	return out
+}
+
+var releaseAPKKinds = []string{"chromium", "webview", "trichrome-library"}
+
 func releaseComplete(releases []Release, tag, chromium string, arches []string) bool {
 	for i := range releases {
 		r := &releases[i]
@@ -208,9 +220,10 @@ func releaseComplete(releases []Release, tag, chromium string, arches []string) 
 		}
 		complete := true
 		for _, a := range arches {
-			if !slices.Contains(r.Assets, "chromium-"+chromium+"-"+a+".apk") || !slices.Contains(r.Assets, "webview-"+chromium+"-"+a+".apk") {
-				complete = false
-				break
+			for _, name := range ReleaseAPKs(chromium, a) {
+				if !slices.Contains(r.Assets, name) {
+					complete = false
+				}
 			}
 		}
 		if complete {

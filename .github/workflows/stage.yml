@@ -85,12 +85,12 @@ jobs:
           }
           count_apks() {
             gh api --paginate "repos/$GH_REPO/releases/$1/assets?per_page=100" --jq '.[].name' \
-              | grep -cE "^(chromium|webview)-${VERSION//./\\.}-[a-z0-9_]+\\.apk$" || true
+              | grep -cE "^(chromium|webview|trichrome-library)-${VERSION//./\\.}-[a-z0-9_]+\\.apk$" || true
           }
           rel=$(find_rel)
           check_rel "$rel"
-          if [[ -n $rel ]] && jq -e --arg c "chromium-$VERSION-$ARCH.apk" --arg w "webview-$VERSION-$ARCH.apk" \
-            '([.assets[].name] | index($c) != null) and ([.assets[].name] | index($w) != null)' <<<"$rel" >/dev/null; then
+          if [[ -n $rel ]] && jq -e --arg c "chromium-$VERSION-$ARCH.apk" --arg w "webview-$VERSION-$ARCH.apk" --arg l "trichrome-library-$VERSION-$ARCH.apk" \
+            '([.assets[].name] | index($c) != null) and ([.assets[].name] | index($w) != null) and ([.assets[].name] | index($l) != null)' <<<"$rel" >/dev/null; then
             if [[ $(jq -r '.draft' <<<"$rel") == true ]]; then
               apk_count=$(count_apks "$(jq -r .id <<<"$rel")")
               if (( apk_count >= EXPECTED_APKS )); then
@@ -244,7 +244,7 @@ jobs:
           }
           count_apks() {
             gh api --paginate "repos/$GH_REPO/releases/$1/assets?per_page=100" --jq '.[].name' \
-              | grep -cE "^(chromium|webview)-${VERSION//./\\.}-[a-z0-9_]+\\.apk$" || true
+              | grep -cE "^(chromium|webview|trichrome-library)-${VERSION//./\\.}-[a-z0-9_]+\\.apk$" || true
           }
           published_ok=false
           for n in 1 2 3 4 5; do
@@ -277,8 +277,8 @@ jobs:
               sleep $((n * 30)); continue
             fi
             if [[ $is_draft != true ]]; then
-              if jq -e --arg c "chromium-$VERSION-$ARCH.apk" --arg w "webview-$VERSION-$ARCH.apk" \
-                '([.assets[].name] | index($c) != null) and ([.assets[].name] | index($w) != null)' <<<"$rel" >/dev/null; then
+              if jq -e --arg c "chromium-$VERSION-$ARCH.apk" --arg w "webview-$VERSION-$ARCH.apk" --arg l "trichrome-library-$VERSION-$ARCH.apk" \
+                '([.assets[].name] | index($c) != null) and ([.assets[].name] | index($w) != null) and ([.assets[].name] | index($l) != null)' <<<"$rel" >/dev/null; then
                 published_ok=true
                 break
               fi

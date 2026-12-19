@@ -25,10 +25,12 @@
     "assets": [
       {"name": "chromium-160.0.8195.60-x86_64.apk"},
       {"name": "webview-160.0.8195.60-x86_64.apk"},
+      {"name": "trichrome-library-160.0.8195.60-x86_64.apk"},
       {"name": "SHA256SUMS-x86_64.txt"},
       {"name": "SHA256SUMS-x86_64.txt.sigstore.json"},
       {"name": "chromium-160.0.8195.60-arm64.apk"},
       {"name": "webview-160.0.8195.60-arm64.apk"},
+      {"name": "trichrome-library-160.0.8195.60-arm64.apk"},
       {"name": "SHA256SUMS-arm64.txt"},
       {"name": "SHA256SUMS-arm64.txt.sigstore.json"}
     ]

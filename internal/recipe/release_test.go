@@ -96,7 +96,7 @@ func TestPlanRelease(t *testing.T) {
 	const v60, v70, v80 = "160.0.8195.60", "160.0.8195.70", "160.0.8195.80"
 	both := []string{"x86_64", "arm64"}
 	full := func(v string) []string {
-		return []string{"chromium-" + v + "-x86_64.apk", "webview-" + v + "-x86_64.apk", "SHA256SUMS-x86_64.txt", "chromium-" + v + "-arm64.apk", "webview-" + v + "-arm64.apk"}
+		return append(append(ReleaseAPKs(v, "x86_64"), "SHA256SUMS-x86_64.txt"), ReleaseAPKs(v, "arm64")...)
 	}
 	rel := func(tag string, draft bool, v string, assets []string) Release {
 		var c []string
@@ -118,8 +118,9 @@ func TestPlanRelease(t *testing.T) {
 		{"first release", line, v60, both, nil, ReleasePlan{"v1.0.0", ActionCreate}, nil},
 		{"legacy tags ignored", line, v60, both, []Release{rel(v60, false, v60, full(v60)), rel("160.0.8195.35", false, "160.0.8195.35", nil)}, ReleasePlan{"v1.0.0", ActionCreate}, nil},
 		{"published same chromium skips", line, v60, both, []Release{rel("v1.0.0", false, v60, full(v60))}, ReleasePlan{"v1.0.0", ActionSkip}, nil},
-		{"published subset of arches skips", line, v60, []string{"arm64"}, []Release{rel("v1.0.0", false, v60, full(v60)[3:])}, ReleasePlan{"v1.0.0", ActionSkip}, nil},
-		{"published without arch fails", line, v60, both, []Release{rel("v1.0.0", false, v60, full(v60)[:3])}, ReleasePlan{}, ErrReleaseIncomplete},
+		{"published subset of arches skips", line, v60, []string{"arm64"}, []Release{rel("v1.0.0", false, v60, full(v60)[4:])}, ReleasePlan{"v1.0.0", ActionSkip}, nil},
+		{"published without arch fails", line, v60, both, []Release{rel("v1.0.0", false, v60, full(v60)[:4])}, ReleasePlan{}, ErrReleaseIncomplete},
+		{"published without trichrome library fails", line, v60, both, []Release{rel("v1.0.0", false, v60, []string{"chromium-" + v60 + "-x86_64.apk", "webview-" + v60 + "-x86_64.apk", "chromium-" + v60 + "-arm64.apk", "webview-" + v60 + "-arm64.apk"})}, ReleasePlan{}, ErrReleaseIncomplete},
 		{"draft same chromium resumes", line, v60, both, []Release{rel("v1.0.0", true, v60, nil)}, ReleasePlan{"v1.0.0", ActionResume}, nil},
 		{"new chromium bumps patch", line, v70, both, []Release{rel("v1.0.0", false, v60, full(v60))}, ReleasePlan{"v1.0.1", ActionCreate}, nil},
 		{"abandoned draft still counts", line, v80, both, []Release{rel("v1.0.0", false, v60, full(v60)), rel("v1.0.1", true, v70, nil)}, ReleasePlan{"v1.0.2", ActionCreate}, nil},
@@ -156,6 +157,20 @@ func TestPlanRelease(t *testing.T) {
 	}
 	if _, err := PlanRelease(line, v60, both, []Release{rel("v1.0.99999", false, v70, nil)}); err == nil {
 		t.Error("expected error when patch numbers run out")
+	}
+}
+
+func TestReleaseAPKs(t *testing.T) {
+	want := []string{"chromium-160.0.8195.60-arm64.apk", "webview-160.0.8195.60-arm64.apk", "trichrome-library-160.0.8195.60-arm64.apk"}
+	if got := ReleaseAPKs("160.0.8195.60", "arm64"); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	r, err := ParseReleases([]byte(`[{"tag_name":"v1.1.0","assets":[{"name":"trichrome-library-160.0.8195.60-x86_64.apk"}]}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r[0].Chromium, []string{"160.0.8195.60"}) {
+		t.Fatalf("library asset version not read: %v", r[0].Chromium)
 	}
 }
 
