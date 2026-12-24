@@ -262,6 +262,9 @@ func TestPublishReplacesADraftAndKeepsTheNewestLatest(t *testing.T) {
 	if out, err := scriptCommand(t, dir, "publish.sh", env, "160.0.8195.70", "160.0.8195.70", "dist", "notes.md"); err == nil {
 		t.Errorf("a Chromium version was accepted as a tag: %s", out)
 	}
+	if out, err := scriptCommand(t, dir, "publish.sh", env, "160.0.8195.70", "v1.0.9", "dist", "notes.md"); err == nil {
+		t.Errorf("a published tag was published again: %s", out)
+	}
 	got, err := os.ReadFile(filepath.Join(dir, "calls"))
 	want := `api -X DELETE repos/popcan-app/browser/releases/2
 release create v1.0.10 dist/a.apk
