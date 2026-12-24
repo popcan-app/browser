@@ -16,7 +16,7 @@ This repository's scripts, patches, and Go verification tooling are open-source 
 
 ## Releases
 
-Releases are tagged with Popcan's own version `v<MAJOR>.<MINOR>.<PATCH>`, while the APKs inside keep the Chromium version: release `v1.0.0` carries `chromium-160.0.8195.60-x86_64.apk`, `webview-160.0.8195.60-x86_64.apk` and `SHA256SUMS-x86_64.txt`. The release name ends in `(Chromium <version>)` and the notes hold a `Chromium: <version>` line. `VERSION` holds the recipe line `MAJOR.MINOR`; bump it to ship a recipe change for a Chromium version that is already released. Only `main` publishes; other branches and runs with `publish: false` upload the APKs as a workflow artifact. Older releases tagged with a Chromium version (`160.0.8195.35`, `160.0.8195.60`) stay as they are.
+Releases are tagged with Popcan's own version `v<MAJOR>.<MINOR>.<PATCH>`, while the APKs inside keep the Chromium version: release `v1.0.0` carries `chromium-160.0.8195.60-x86_64.apk`, `webview-160.0.8195.60-x86_64.apk` and `SHA256SUMS-x86_64.txt`. The release name ends in `(Chromium <version>)` and the notes hold a `Chromium: <version>` line. `VERSION` holds the recipe line `MAJOR.MINOR`; bump it to ship a recipe change for a Chromium version that is already released. Only `main` publishes; other branches and runs with `publish: false` leave the APKs as a workflow artifact without a release signature. Older releases tagged with a Chromium version (`160.0.8195.35`, `160.0.8195.60`) stay as they are.
 
 ## Local commands
 

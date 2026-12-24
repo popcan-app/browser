@@ -124,3 +124,15 @@ Rollback: `v1.0.0` stays published; the device can pin it. Reverting this decisi
 Supersedes Decision 19; Decision 1 applies again.
 
 Decided by the maintainer before any Trichrome release was built: upstream public Chromium removed the Trichrome targets in 160, and GrapheneOS Vanadium now ships a standalone WebView instead of Trichrome. Carrying `patches/08-trichrome.patch` against every Chromium update costs more than the disk and shared-page savings it buys, which the device memory work covers in other ways. `08-trichrome.patch`, `scripts/trichrome.py` and its test are removed, the two standalone targets and the two-APK release rule are back, and `VERSION` returns to `1.0`. No `v1.1.*` release exists, so `v1.0.0` remains the current release.
+
+## 21. Chromium is built without the signing key, signing is a job of its own (2026-12-24)
+
+Supersedes the parts of Decision 18 on workflow artifacts and on uploading each architecture to a shared draft.
+
+The build runs scripts and compilers from Chromium, `depot_tools` and hundreds of dependencies. Its jobs have a read-only token and no secret but the key of the compiler cache, and hand over the APKs with their checksums. The `release` job runs none of that code: it checks the checksums, strips the XR libraries, signs with the build-tools of the runner image, attests and publishes. The signing key is only in the environment of the signing step, and `scripts/package.sh` takes it out of the environment before it starts any other program. It refuses a signer other than the certificate that `device` pins.
+
+- Only a release is signed. A run on another branch or with `publish: false` leaves the APKs as the artifact `unsigned-<chromium version>-<arch>`, with Chromium's debug signature and the XR libraries still inside. A phone with a released build does not take them as an update.
+- Both architectures are published by one job, so a release is either complete or a draft. A draft of the same tag is deleted first. When only the `release` job fails, `retry.yml` runs it again with the APKs that are already built, which are kept for 7 days.
+- `sccache` is downloaded by `scripts/sccache.sh` and refused unless its SHA-256 is the pinned one. A copy installed on a runner is not used.
+- Only releases use the shared cache, under the prefix `release/<arch>`: other runs get no cache key and no self-hosted runner, whose disk would keep a cache between runs. They always run on `ubuntu-24.04`, whatever the `runner` input says.
+- The jobs that name the signing key use the environment `release`, so the key can move from the repository's secrets to that environment without a change here.

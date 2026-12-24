@@ -23,7 +23,6 @@ version=$(jq -r '.version' <<<"$row")
 
 echo "builds=$builds"
 echo "version=$version"
-echo "expected_apks=$(jq 'length * 2' <<<"$builds")"
 if [[ $publish == true ]]; then
   gh api --paginate "repos/${GH_REPO:?GH_REPO is required to publish}/releases?per_page=100" \
     | "$browserctl" release-tag --version-file "$root/VERSION" --chromium "$version" --arches "$arches"

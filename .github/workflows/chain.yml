@@ -9,160 +9,161 @@ on:
       arch:
         type: string
         required: true
-      tag:
-        type: string
-        default: ""
-      publish:
+      release:
         type: boolean
         default: false
-      expected_apks:
-        type: string
-        default: "4"
       runner:
         type: string
         default: ubuntu-24.04
+    secrets:
+      SCCACHE_ENDPOINT:
+        required: false
+      SCCACHE_ACCESS_KEY:
+        required: false
+      SCCACHE_SECRET_KEY:
+        required: false
 
 permissions: {}
 
 jobs:
   stage-1:
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", first: true, expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", first: true, runner: "${{ inputs.runner }}" }
 
   stage-2:
     needs: stage-1
     if: needs.stage-1.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-3:
     needs: stage-2
     if: needs.stage-2.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-4:
     needs: stage-3
     if: needs.stage-3.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-5:
     needs: stage-4
     if: needs.stage-4.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-6:
     needs: stage-5
     if: needs.stage-5.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-7:
     needs: stage-6
     if: needs.stage-6.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-8:
     needs: stage-7
     if: needs.stage-7.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-9:
     needs: stage-8
     if: needs.stage-8.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-10:
     needs: stage-9
     if: needs.stage-9.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-11:
     needs: stage-10
     if: needs.stage-10.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }
 
   stage-12:
     needs: stage-11
     if: needs.stage-11.outputs.done != 'true'
     permissions:
-      contents: write
-      actions: write
-      id-token: write
-      attestations: write
+      contents: read
     uses: ./.github/workflows/stage.yml
-    secrets: inherit
-    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", tag: "${{ inputs.tag }}", publish: "${{ inputs.publish }}", expected_apks: "${{ inputs.expected_apks }}", runner: "${{ inputs.runner }}" }
+    secrets:
+      SCCACHE_ENDPOINT: ${{ secrets.SCCACHE_ENDPOINT }}
+      SCCACHE_ACCESS_KEY: ${{ secrets.SCCACHE_ACCESS_KEY }}
+      SCCACHE_SECRET_KEY: ${{ secrets.SCCACHE_SECRET_KEY }}
+    with: { version: "${{ inputs.version }}", arch: "${{ inputs.arch }}", release: "${{ inputs.release }}", runner: "${{ inputs.runner }}" }

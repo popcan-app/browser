@@ -11,4 +11,4 @@ tag=v1.0.0
 action=create
 ```
 
-`action` is `create` (new release), `resume` (draft of that tag already carries the Chromium version; keep uploading) or `skip` (published with every expected APK). It exits non-zero when the matching release is published without the expected APKs or names two Chromium versions, and on malformed input.
+`action` is `create` (new release), `resume` (draft of that tag already carries the Chromium version; it is built again and the draft replaced) or `skip` (published with every expected APK). It exits non-zero when the matching release is published without the expected APKs or names two Chromium versions, and on malformed input.

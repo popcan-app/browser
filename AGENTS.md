@@ -28,5 +28,6 @@ Go module `github.com/popcan-app/browser`.
 
 - Untrusted input (SEC-2): ChromiumDash release metadata JSON, GitHub release JSON, `args.gn` files, unified diff patch files, and Chromium policy metadata JSON parsed by `internal/recipe` are treated as untrusted byte slices with bounded readers and fuzz targets (`FuzzResolveLatestStable`, `FuzzPlanRelease`, `FuzzValidateArgsGN`, `FuzzValidatePatchSet`, `FuzzParsePolicyMetadata`).
 - Releases are tagged `v<MAJOR>.<MINOR>.<PATCH>`, never with a Chromium version; asset names keep the Chromium version. Only `main` publishes.
+- A job that runs Chromium's code (`scripts/fetch.sh`, `scripts/build.sh`) gets no secret but the compiler cache key of a release, and no write permission; only the `release` job signs (docs/DECISIONS.md 21).
 - Patches in `patches/` must apply cleanly (`git apply --check`) against the pinned upstream Chromium tag without hunk fuzz or path traversal.
 - Web-compatibility and size invariants checked by `internal/recipe` (`default_min_sdk_version = 36`, `enable_dav1d_decoder = true`, `proprietary_codecs = true`, `exclude_unwind_tables = true`, `enable_libaom = false`, `enable_pdf = false`, `enable_printing = false`, `enable_vr = false`, `safe_browsing_mode = 2`) may not be relaxed without recording a superseding decision in `docs/DECISIONS.md`.

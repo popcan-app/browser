@@ -8,7 +8,7 @@ Recommended: generate a dedicated PKCS#8 release key (`POPCAN_SIGNING_KEY_PK8_B6
 
 ## 2. S3-compatible `sccache` bucket for faster Stable patch rebuilds
 
-Recommended: configure `SCCACHE_BUCKET`, `SCCACHE_REGION`, `SCCACHE_ENDPOINT`, `SCCACHE_ACCESS_KEY`, and `SCCACHE_SECRET_KEY` on `popcan-app/browser` so patch bumps (`.X` updates within a milestone) reuse compiled object files across staged runners instead of recompiling all C++ translation units.
+Recommended: configure `SCCACHE_BUCKET`, `SCCACHE_REGION`, `SCCACHE_ENDPOINT`, `SCCACHE_ACCESS_KEY`, and `SCCACHE_SECRET_KEY` on `popcan-app/browser` so patch bumps (`.X` updates within a milestone) reuse compiled object files across staged runners instead of recompiling all C++ translation units. Only published builds get the key (Decision 21), so give it access to a bucket or prefix that nothing else writes.
 
 ## 3. Upstream source for the live A1 policy-support check
 
