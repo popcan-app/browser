@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -214,34 +215,48 @@ func ValidateArgsGN(args []byte) error {
 }
 
 func ValidatePatchSet(patches []PatchFile) ([]string, error) {
+	upstream, _, err := ValidatePatchSetFiles(patches)
+	return upstream, err
+}
+
+// ValidatePatchSetFiles returns the sorted upstream files the patches modify
+// and the sorted files they create.
+func ValidatePatchSetFiles(patches []PatchFile) ([]string, []string, error) {
 	if len(patches) == 0 {
-		return nil, errors.New("patch set is empty")
+		return nil, nil, errors.New("patch set is empty")
 	}
 	if len(patches) > MaxPatchFiles {
-		return nil, fmt.Errorf("too many patch files: %d", len(patches))
+		return nil, nil, fmt.Errorf("too many patch files: %d", len(patches))
 	}
 	seenFiles := map[string]bool{}
+	created := map[string]bool{}
 	var paths []string
 	for _, p := range patches {
 		if len(p.Content) == 0 || len(p.Content) > MaxPatchBytes {
-			return nil, fmt.Errorf("%s: size must be between 1 and %d bytes", p.Name, MaxPatchBytes)
+			return nil, nil, fmt.Errorf("%s: size must be between 1 and %d bytes", p.Name, MaxPatchBytes)
 		}
 		if bytes.ContainsRune(p.Content, 0) {
-			return nil, fmt.Errorf("%s: contains NUL byte", p.Name)
+			return nil, nil, fmt.Errorf("%s: contains NUL byte", p.Name)
 		}
 		touched, err := parseUnifiedDiff(p.Name, p.Content)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, tp := range touched {
-			if !seenFiles[tp] {
-				seenFiles[tp] = true
-				paths = append(paths, tp)
+			switch {
+			case tp.created && (created[tp.path] || seenFiles[tp.path]):
+				return nil, nil, fmt.Errorf("%s: creates %q, which an earlier patch already touches", p.Name, tp.path)
+			case tp.created:
+				created[tp.path] = true
+			case !created[tp.path] && !seenFiles[tp.path]:
+				seenFiles[tp.path] = true
+				paths = append(paths, tp.path)
 			}
 		}
 	}
 	slices.Sort(paths)
-	return paths, nil
+	newFiles := slices.Sorted(maps.Keys(created))
+	return paths, newFiles, nil
 }
 
 // policyVersion is a Chromium milestone in policy metadata. Upstream encodes it as
@@ -362,9 +377,14 @@ func androidPolicySupport(meta map[string]PolicyEntry, name string, version int)
 	return PolicySupport{Name: name, Detail: "not supported on android"}
 }
 
-func parseUnifiedDiff(name string, content []byte) ([]string, error) {
+type touchedFile struct {
+	path    string
+	created bool
+}
+
+func parseUnifiedDiff(name string, content []byte) ([]touchedFile, error) {
 	lines := strings.Split(string(content), "\n")
-	var touched []string
+	var touched []touchedFile
 	inHunk := false
 	oldRem, newRem := 0, 0
 	var oldHeaderPath string
@@ -394,11 +414,14 @@ func parseUnifiedDiff(name string, content []byte) ([]string, error) {
 				return nil, err
 			}
 			newHeader := strings.TrimPrefix(line, "+++ ")
-			p, err := cleanDiffPath(name, oldHeaderPath, newHeader)
+			p, created, err := cleanDiffPath(name, oldHeaderPath, newHeader)
 			if err != nil {
 				return nil, err
 			}
-			touched = append(touched, p)
+			if created && slices.ContainsFunc(touched, func(t touchedFile) bool { return t.path == p }) {
+				return nil, fmt.Errorf("%s: creates %q twice", name, p)
+			}
+			touched = append(touched, touchedFile{path: p, created: created})
 		case strings.HasPrefix(line, "@@ "):
 			if err := finishHunk(); err != nil {
 				return nil, err
@@ -412,6 +435,9 @@ func parseUnifiedDiff(name string, content []byte) ([]string, error) {
 			}
 			oldRem = parseHunkCount(m[2])
 			newRem = parseHunkCount(m[4])
+			if touched[len(touched)-1].created && (m[1] != "0" || oldRem != 0) {
+				return nil, fmt.Errorf("%s: hunk of a created file must start at -0,0", name)
+			}
 			inHunk = true
 		case inHunk:
 			switch {
@@ -449,19 +475,19 @@ func parseUnifiedDiff(name string, content []byte) ([]string, error) {
 	return touched, nil
 }
 
-func cleanDiffPath(patchName, oldHeader, newHeader string) (string, error) {
-	if !strings.HasPrefix(oldHeader, "a/") || !strings.HasPrefix(newHeader, "b/") {
-		return "", fmt.Errorf("%s: file headers must modify existing a/ -> b/ files (%q, %q)", patchName, oldHeader, newHeader)
+func cleanDiffPath(patchName, oldHeader, newHeader string) (string, bool, error) {
+	created := oldHeader == "/dev/null"
+	if (!created && !strings.HasPrefix(oldHeader, "a/")) || !strings.HasPrefix(newHeader, "b/") {
+		return "", false, fmt.Errorf("%s: file headers must modify a/ -> b/ or create /dev/null -> b/ files (%q, %q)", patchName, oldHeader, newHeader)
 	}
-	aRel := strings.TrimPrefix(oldHeader, "a/")
 	bRel := strings.TrimPrefix(newHeader, "b/")
-	if aRel != bRel {
-		return "", fmt.Errorf("%s: renamed path %q -> %q is not allowed", patchName, aRel, bRel)
+	if aRel := strings.TrimPrefix(oldHeader, "a/"); !created && aRel != bRel {
+		return "", false, fmt.Errorf("%s: renamed path %q -> %q is not allowed", patchName, aRel, bRel)
 	}
 	if !cleanRelPath(bRel) {
-		return "", fmt.Errorf("%s: unsafe relative path %q", patchName, bRel)
+		return "", false, fmt.Errorf("%s: unsafe relative path %q", patchName, bRel)
 	}
-	return bRel, nil
+	return bRel, created, nil
 }
 
 func cleanRelPath(p string) bool {

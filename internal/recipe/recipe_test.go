@@ -117,6 +117,39 @@ func TestValidatePatchSet(t *testing.T) {
 	}
 }
 
+func TestValidatePatchSetCreatedFiles(t *testing.T) {
+	create := func(name, path string) PatchFile {
+		return PatchFile{Name: name, Content: []byte("diff --git a/" + path + " b/" + path + "\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/" + path + "\n@@ -0,0 +1,2 @@\n+a\n+b\n")}
+	}
+	modify := func(name, path string) PatchFile {
+		return PatchFile{Name: name, Content: []byte("--- a/" + path + "\n+++ b/" + path + "\n@@ -1 +1 @@\n-a\n+b\n")}
+	}
+	upstream, created, err := ValidatePatchSetFiles([]PatchFile{modify("01.patch", "net/x.cc"), create("02.patch", "chrome/new.gni"), modify("03.patch", "chrome/new.gni")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(upstream, []string{"net/x.cc"}) || !slices.Equal(created, []string{"chrome/new.gni"}) {
+		t.Fatalf("upstream %v, created %v", upstream, created)
+	}
+
+	rejects := map[string][]PatchFile{
+		"create twice":          {create("01.patch", "a.gni"), create("02.patch", "a.gni")},
+		"create existing":       {modify("01.patch", "a.gni"), create("02.patch", "a.gni")},
+		"create traversal":      {create("01.patch", "../a.gni")},
+		"create absolute":       {create("01.patch", "/etc/a")},
+		"delete":                {{Name: "01.patch", Content: []byte("--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n")}},
+		"create from non-null":  {{Name: "01.patch", Content: []byte("--- /dev/zero\n+++ b/x\n@@ -0,0 +1 @@\n+a\n")}},
+		"create count mismatch": {{Name: "01.patch", Content: []byte("--- /dev/null\n+++ b/x\n@@ -0,0 +1,3 @@\n+a\n")}},
+		"create with old lines": {{Name: "01.patch", Content: []byte("--- /dev/null\n+++ b/x\n@@ -1 +1 @@\n-a\n+a\n")}},
+		"create twice in one":   {{Name: "01.patch", Content: []byte("--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n")}},
+	}
+	for name, set := range rejects {
+		if _, _, err := ValidatePatchSetFiles(set); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
 func TestParsePolicyMetadataFixture(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "policy_metadata.json"))
 	if err != nil {
@@ -241,6 +274,7 @@ func FuzzValidateArgsGN(f *testing.F) {
 
 func FuzzValidatePatchSet(f *testing.F) {
 	f.Add([]byte("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"))
+	f.Add([]byte("--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n"))
 	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = ValidatePatchSet([]PatchFile{{Name: "fuzz.patch", Content: data}})
 	})
