@@ -12,6 +12,7 @@ This repository's scripts, patches, and Go verification tooling are open-source 
 - **Shell-accessible WebView DevTools on `ro.build.type=user`**: keeps `@webview_devtools_remote_<pid>` available to `uid 0` (`root`) and `uid 2000` (`shell`, `popcan-web`) without `userdebug`, while rejecting same-UID probes when `setWebContentsDebuggingEnabled(false)` is set.
 - **Drawing only where somebody looks**: a page on a display that nobody watches keeps running (`document.visibilityState` stays `"visible"`, `requestAnimationFrame` at 4 Hz) without being drawn; the displays that count come from `debug.popcan.hwc.active`. A watched page draws at `debug.popcan.browser.fps` (default 15), a screenshot wakes its page.
 - **Per-window persistent disk profile & DevTools display metadata**: maps `app.popcan.browser.SLOT` extras to isolated `popcan_slot_<slot>` profiles sharing Browser/GPU processes, and exports `displayId` and `slot` in DevTools target descriptions.
+- **The class of an ordinary phone**: pages and the browser itself see at most 4 GB of memory and pages see 8 cores, whatever the server has; the browser starts threads for at most 4.
 - **System CA trust across clone users**: includes certificates staged in `/dev/.popcan-ca-user` (`system:` keystore aliases) alongside `user:` roots.
 
 ## Releases

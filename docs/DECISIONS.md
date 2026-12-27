@@ -154,3 +154,16 @@ One stream of display 0 used to keep the pages of every other display drawing. `
 - Android tells an app of a move between two displays of one size through hidden methods only, and the layout after it may still see the old display (2 of 20 moves). So a window in front looks at its display twice a second, and a moved one draws within that time.
 
 The parsing of the list lives in files of its own with unit tests, so patches may create files again (Decision 20 had removed that from `browserctl`): `verify-upstream` checks that such a file does not exist upstream.
+
+
+## 23. The browser reports a 4 GB phone with eight cores (2026-12-27)
+
+The phone runs on a server, so Chromium saw the server's memory and cores: caches and tile budgets sized for tens of gigabytes, a thread pool per core of the host, and `navigator.deviceMemory` and `navigator.hardwareConcurrency` that no phone has. `patches/08-device-class.patch` sets constants:
+
+- Physical memory is at most 3600 MiB, what Android reports on a 4 GB phone; available memory is never more than that. A phone with less keeps its real value.
+- `navigator.hardwareConcurrency` is 8. The threads the browser starts follow its real cores, at most 4.
+- The limit of open Chromium windows still looks at the real memory, because agents open one per display.
+
+The values are not settings and are not read from properties. Pictures drawn with canvas and WebGL still show that a server draws them; this decision does not hide it.
+
+Not proven yet: how much memory and CPU it saves, and whether a heavy page gets slower with fewer threads.
