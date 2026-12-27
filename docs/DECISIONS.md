@@ -167,3 +167,21 @@ The phone runs on a server, so Chromium saw the server's memory and cores: cache
 The values are not settings and are not read from properties. Pictures drawn with canvas and WebGL still show that a server draws them; this decision does not hide it.
 
 Not proven yet: how much memory and CPU it saves, and whether a heavy page gets slower with fewer threads.
+
+## 24. A request through the browser without a page (2026-12-27)
+
+A skill that needs one answer from a site where the owner is signed in had to open a page for it. `patches/09-devtools-fetch.patch` adds `POST /json/popcan/fetch` to the DevTools socket, which only `root` and `shell` can use. The meta-data `app.popcan.browser.FETCH` = `1` in Chromium's manifest tells the device that it is there.
+
+In: `url`, `slot` and `allowHosts` (required), `method`, `headers`, `body` (base64, 512 KiB at most), `denyHosts`, `maxBytes` (1 MiB at most), `timeoutMs` (30 s unless given, 120 s at most). Out: `ok`, `status`, `url`, `headers`, `body` (base64) and `truncated`, or `ok: false` with `error`: `bad_request`, `no_slot`, `host_refused`, `timeout`, `too_large` or `network`. Both come with HTTP 200.
+
+- The slot must have a profile on disk. The call never creates one and never falls back to another. A WebView has no slots and answers `no_slot`.
+- Only `https`, no address literals. Hosts are checked before the request and before each redirect: `example.com` is that host, `*.example.com` its subdomains without itself, `*` any. A name that resolves to a private, loopback or link-local address is refused by the network service, as `host_refused`. Behind an explicit proxy the browser does not see the address.
+- The request is sent as `fetch()` of a page of the target's own origin, so the browser itself sets `Origin`, `Referer`, `Sec-Fetch-*`, `Sec-CH-UA*`, `User-Agent` and the cookies. A caller that passes one of these, or another header a page may not set, gets `bad_request`.
+- A redirect to another allowed origin starts over as a request of that origin, without the caller's headers except `Accept` and `Accept-Language`, and only for `GET` and `HEAD`. A redirect that would carry a body to another origin is `network`.
+- The headers go out in the order of a page's own request, checked by a unit test.
+- `Set-Cookie` is left out of the answer; the cookies go to the profile. An answer longer than `maxBytes` is cut and `truncated`; one cut by the network is `network`.
+- Four requests run at once, the next ones wait within their own time limit. A caller that hangs up ends its request.
+
+The checks of a request and of a redirect are plain functions with unit tests.
+
+Client hints a site asks for with `Accept-CH` are not sent.

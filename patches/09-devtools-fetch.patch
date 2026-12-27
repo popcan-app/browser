@@ -1,0 +1,1080 @@
+diff --git a/chrome/android/java/AndroidManifest.xml b/chrome/android/java/AndroidManifest.xml
+index d168258..714e34e 100644
+--- a/chrome/android/java/AndroidManifest.xml
++++ b/chrome/android/java/AndroidManifest.xml
+@@ -1448,6 +1448,8 @@ by a child template that "extends" this file.
+       <uses-native-library android:name="libopenxr.google.so" android:required="false" />
+       {% endif %}
+ 
++      <meta-data android:name="app.popcan.browser.FETCH" android:value="1" />
++
+       <!-- Cast support -->
+       <meta-data
+           android:name=
+diff --git a/chrome/browser/android/devtools_manager_delegate_android.cc b/chrome/browser/android/devtools_manager_delegate_android.cc
+index 74581bf..8cca982 100644
+--- a/chrome/browser/android/devtools_manager_delegate_android.cc
++++ b/chrome/browser/android/devtools_manager_delegate_android.cc
+@@ -17,11 +17,13 @@
+ #include "base/values.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/android/tab_android.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/devtools/chrome_devtools_session_android.h"
+ #include "chrome/browser/devtools/devtools_availability_checker.h"
+ #include "chrome/browser/devtools/devtools_browser_context_manager.h"
+ #include "chrome/browser/devtools/devtools_window.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/ui/android/tab_model/tab_model.h"
+ #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
+ #include "chrome/grit/browser_resources.h"
+@@ -323,6 +325,23 @@ std::string DevToolsManagerDelegateAndroid::GetTargetDescription(
+   return BuildPopcanTargetDescription(web_contents);
+ }
+ 
++void DevToolsManagerDelegateAndroid::LoadPopcanSlot(
++    const std::string& slot,
++    base::OnceCallback<void(content::BrowserContext*)> callback) {
++  ProfileManager* profiles = g_browser_process->profile_manager();
++  if (!profiles) {
++    std::move(callback).Run(nullptr);
++    return;
++  }
++  profiles->LoadProfileByPath(
++      profiles->user_data_dir().AppendASCII("popcan_slot_" + slot),
++      /*incognito=*/false,
++      base::BindOnce(
++          [](base::OnceCallback<void(content::BrowserContext*)> callback,
++             Profile* profile) { std::move(callback).Run(profile); },
++          std::move(callback)));
++}
++
+ std::string DevToolsManagerDelegateAndroid::GetTargetType(
+     content::WebContents* web_contents) {
+   if (!web_contents) {
+diff --git a/chrome/browser/android/devtools_manager_delegate_android.h b/chrome/browser/android/devtools_manager_delegate_android.h
+index 91223ef..11e1e75 100644
+--- a/chrome/browser/android/devtools_manager_delegate_android.h
++++ b/chrome/browser/android/devtools_manager_delegate_android.h
+@@ -56,6 +56,9 @@ class DevToolsManagerDelegateAndroid : public content::DevToolsManagerDelegate {
+       content::DevToolsAgentHostClientChannel* channel) override;
+   void ClientDetached(
+       content::DevToolsAgentHostClientChannel* channel) override;
++  void LoadPopcanSlot(
++      const std::string& slot,
++      base::OnceCallback<void(content::BrowserContext*)> callback) override;
+ 
+   base::flat_map<content::DevToolsAgentHostClientChannel*,
+                  std::unique_ptr<ChromeDevToolsSessionAndroid>>
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index ff9bdd1..5622a84 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -851,6 +851,10 @@ source_set("browser") {
+     "devtools/frame_auto_attacher.h",
+     "devtools/network_service_devtools_observer.cc",
+     "devtools/network_service_devtools_observer.h",
++    "devtools/popcan_fetch.cc",
++    "devtools/popcan_fetch.h",
++    "devtools/popcan_fetch_request.cc",
++    "devtools/popcan_fetch_request.h",
+     "devtools/protocol/audits_handler.cc",
+     "devtools/protocol/audits_handler.h",
+     "devtools/protocol/background_service_handler.cc",
+diff --git a/content/browser/devtools/devtools_http_handler.cc b/content/browser/devtools/devtools_http_handler.cc
+index 9853818..9ff28f2 100644
+--- a/content/browser/devtools/devtools_http_handler.cc
++++ b/content/browser/devtools/devtools_http_handler.cc
+@@ -39,6 +39,7 @@
+ #include "build/build_config.h"
+ #include "build/util/chromium_git_revision.h"
+ #include "content/browser/devtools/devtools_manager.h"
++#include "content/browser/devtools/popcan_fetch.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/content_browser_client.h"
+@@ -646,6 +647,16 @@ void DevToolsHttpHandler::OnJsonRequest(
+     return;
+   }
+ 
++  if (command == "popcan" && target_id == "fetch") {
++    if (info.method != net::HttpRequestHeaders::kPostMethod) {
++      SendJson(connection_id, net::HTTP_METHOD_NOT_ALLOWED, std::nullopt,
++               "POST only");
++      return;
++    }
++    OnPopcanFetch(connection_id, info.data);
++    return;
++  }
++
+   if (command == "version") {
+     base::DictValue version;
+     version.Set("Protocol-Version", DevToolsAgentHost::GetProtocolVersion());
+@@ -945,7 +956,49 @@ void DevToolsHttpHandler::OnWebSocketMessage(int connection_id,
+   }
+ }
+ 
++void DevToolsHttpHandler::OnPopcanFetch(int connection_id,
++                                        const std::string& body) {
++  auto request = PopcanFetchRequest::Parse(body);
++  if (!request.has_value() || popcan_fetches_.contains(connection_id)) {
++    SendJson(connection_id, net::HTTP_OK,
++             PopcanFetchFailure(
++                 request.error_or(PopcanFetchError::kBadRequest)),
++             "");
++    return;
++  }
++  popcan_fetches_[connection_id] = std::make_unique<PopcanFetch>(
++      std::move(*request),
++      base::BindOnce(&DevToolsHttpHandler::OnPopcanFetchDone,
++                     base::Unretained(this), connection_id));
++  StartPopcanFetches();
++}
++
++void DevToolsHttpHandler::OnPopcanFetchDone(int connection_id,
++                                            base::DictValue answer) {
++  popcan_fetches_.erase(connection_id);
++  SendJson(connection_id, net::HTTP_OK, answer, "");
++  StartPopcanFetches();
++}
++
++void DevToolsHttpHandler::StartPopcanFetches() {
++  constexpr int kMaxRunning = 4;
++  int running = std::ranges::count_if(
++      popcan_fetches_, [](const auto& entry) { return entry.second->started(); });
++  for (auto& [id, fetch] : popcan_fetches_) {
++    if (running >= kMaxRunning) {
++      return;
++    }
++    if (!fetch->started()) {
++      fetch->Start(delegate_);
++      ++running;
++    }
++  }
++}
++
+ void DevToolsHttpHandler::OnClose(int connection_id) {
++  if (popcan_fetches_.erase(connection_id) > 0) {
++    StartPopcanFetches();
++  }
+   auto removed_count = connection_to_client_.erase(connection_id);
+   if (delegate_ && removed_count > 0 &&
+       mode_ ==
+diff --git a/content/browser/devtools/devtools_http_handler.h b/content/browser/devtools/devtools_http_handler.h
+index 107e08a..df73f7c 100644
+--- a/content/browser/devtools/devtools_http_handler.h
++++ b/content/browser/devtools/devtools_http_handler.h
+@@ -37,6 +37,7 @@ class HttpServerRequestInfo;
+ namespace content {
+ 
+ class DevToolsAgentHostClientImpl;
++class PopcanFetch;
+ class ServerWrapper;
+ 
+ // This class is used for managing DevTools remote debugging server.
+@@ -85,6 +86,9 @@ class DevToolsHttpHandler {
+                           const net::HttpServerRequestInfo& info);
+   void OnWebSocketMessage(int connection_id, std::string data);
+   void OnClose(int connection_id);
++  void OnPopcanFetch(int connection_id, const std::string& body);
++  void OnPopcanFetchDone(int connection_id, base::DictValue answer);
++  void StartPopcanFetches();
+ 
+   void ServerStarted(std::unique_ptr<base::Thread> thread,
+                      std::unique_ptr<ServerWrapper> server_wrapper,
+@@ -131,6 +135,7 @@ class DevToolsHttpHandler {
+   using ConnectionToClientMap =
+       std::map<int, std::unique_ptr<DevToolsAgentHostClientImpl>>;
+   ConnectionToClientMap connection_to_client_;
++  std::map<int, std::unique_ptr<PopcanFetch>> popcan_fetches_;
+   raw_ptr<DevToolsManagerDelegate> delegate_;
+   std::unique_ptr<DevToolsSocketFactory> socket_factory_;
+   base::WeakPtrFactory<DevToolsHttpHandler> weak_factory_{this};
+diff --git a/content/browser/devtools/popcan_fetch.cc b/content/browser/devtools/popcan_fetch.cc
+new file mode 100644
+index 0000000..f227641
+--- /dev/null
++++ b/content/browser/devtools/popcan_fetch.cc
+@@ -0,0 +1,195 @@
++#include "content/browser/devtools/popcan_fetch.h"
++
++#include <utility>
++
++#include "base/base64.h"
++#include "base/functional/bind.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversion_utils.h"
++#include "base/task/sequenced_task_runner.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/content_browser_client.h"
++#include "content/public/browser/devtools_manager_delegate.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/common/content_client.h"
++#include "net/base/isolation_info.h"
++#include "net/base/net_errors.h"
++#include "net/base/request_priority.h"
++#include "net/cookies/site_for_cookies.h"
++#include "net/http/http_response_headers.h"
++#include "net/traffic_annotation/network_traffic_annotation.h"
++#include "net/url_request/redirect_info.h"
++#include "net/url_request/referrer_policy.h"
++#include "services/network/public/cpp/resource_request.h"
++#include "services/network/public/cpp/shared_url_loader_factory.h"
++#include "services/network/public/cpp/simple_url_loader.h"
++#include "services/network/public/mojom/fetch_api.mojom.h"
++#include "services/network/public/mojom/url_loader_factory.mojom.h"
++#include "services/network/public/mojom/url_response_head.mojom.h"
++#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
++#include "url/origin.h"
++
++namespace content {
++namespace {
++
++std::string ToUtf8(const std::string& header) {
++  if (base::IsStringUTF8(header)) {
++    return header;
++  }
++  std::string out;
++  for (unsigned char c : header) {
++    base::WriteUnicodeCharacter(c, &out);
++  }
++  return out;
++}
++
++base::DictValue ReadableHeaders(const net::HttpResponseHeaders& headers) {
++  base::DictValue out;
++  size_t iter = 0;
++  std::string name;
++  std::string value;
++  while (headers.EnumerateHeaderLines(&iter, &name, &value)) {
++    name = base::ToLowerASCII(name);
++    if (name == "set-cookie" || name == "set-cookie2") {
++      continue;
++    }
++    const std::string* earlier = out.FindString(name);
++    out.Set(name, earlier ? base::StrCat({*earlier, ", ", ToUtf8(value)})
++                          : ToUtf8(value));
++  }
++  return out;
++}
++
++}  // namespace
++
++base::DictValue PopcanFetchFailure(PopcanFetchError error) {
++  return base::DictValue().Set("ok", false).Set("error",
++                                                PopcanFetchErrorName(error));
++}
++
++PopcanFetch::PopcanFetch(PopcanFetchRequest request, DoneCallback done)
++    : request_(std::move(request)), done_(std::move(done)) {
++  time_limit_.Start(FROM_HERE, request_.timeout,
++                    base::BindOnce(&PopcanFetch::Fail, base::Unretained(this),
++                                   PopcanFetchError::kTimeout));
++}
++
++PopcanFetch::~PopcanFetch() = default;
++
++void PopcanFetch::Start(DevToolsManagerDelegate* delegate) {
++  started_ = true;
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&PopcanFetch::LoadSlot, weak_factory_.GetWeakPtr(),
++                     base::Unretained(delegate)));
++}
++
++void PopcanFetch::LoadSlot(DevToolsManagerDelegate* delegate) {
++  delegate->LoadPopcanSlot(request_.slot,
++                           base::BindOnce(&PopcanFetch::OnSlotLoaded,
++                                          weak_factory_.GetWeakPtr()));
++}
++
++void PopcanFetch::OnSlotLoaded(BrowserContext* browser_context) {
++  if (!browser_context) {
++    Fail(PopcanFetchError::kNoSlot);
++    return;
++  }
++  factory_ = browser_context->GetDefaultStoragePartition()
++                 ->GetURLLoaderFactoryForBrowserProcess();
++  Send();
++}
++
++void PopcanFetch::Send() {
++  const url::Origin origin = url::Origin::Create(request_.url);
++  auto resource = std::make_unique<network::ResourceRequest>();
++  resource->url = request_.url;
++  resource->method = request_.method;
++  resource->mode = network::mojom::RequestMode::kCors;
++  resource->credentials_mode = network::mojom::CredentialsMode::kInclude;
++  resource->priority = net::MEDIUM;
++  resource->request_initiator = origin;
++  resource->referrer = origin.GetURL();
++  resource->referrer_policy =
++      net::ReferrerPolicy::REDUCE_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN;
++  resource->site_for_cookies = net::SiteForCookies::FromOrigin(origin);
++  resource->trusted_params.emplace();
++  resource->trusted_params->isolation_info =
++      net::IsolationInfo::CreateForInternalRequest(origin);
++
++  const blink::UserAgentMetadata agent =
++      GetContentClient()->browser()->GetUserAgentMetadata();
++  resource->headers = request_.OrderedHeaders(
++      {.user_agent = GetContentClient()->browser()->GetUserAgent(),
++       .platform = base::StrCat({"\"", agent.platform, "\""}),
++       .brands = agent.SerializeBrandMajorVersionList(),
++       .mobile = agent.mobile ? "?1" : "?0"});
++
++  loader_ = network::SimpleURLLoader::Create(std::move(resource),
++                                             NO_TRAFFIC_ANNOTATION_YET);
++  loader_->SetURLLoaderFactoryOptions(
++      network::mojom::kURLLoadOptionBlockLocalRequest);
++  loader_->SetAllowHttpErrorResults(true);
++  loader_->SetAllowPartialResults(true);
++  if (!request_.body.empty()) {
++    loader_->AttachStringForUpload(request_.body);
++  }
++  loader_->SetOnRedirectCallback(base::BindRepeating(
++      &PopcanFetch::OnRedirect, base::Unretained(this)));
++  loader_->DownloadToString(
++      factory_.get(),
++      base::BindOnce(&PopcanFetch::OnBody, base::Unretained(this)),
++      request_.max_bytes + 1);
++}
++
++void PopcanFetch::OnRedirect(const GURL& from,
++                             const net::RedirectInfo& redirect,
++                             const network::mojom::URLResponseHead& head,
++                             std::vector<std::string>* removed_headers) {
++  switch (request_.OnRedirect(from, redirect.new_url, redirect.new_method)) {
++    case PopcanFetchRequest::Redirect::kFollow:
++      return;
++    case PopcanFetchRequest::Redirect::kStartOver:
++      Send();
++      return;
++    case PopcanFetchRequest::Redirect::kHostRefused:
++      Fail(PopcanFetchError::kHostRefused);
++      return;
++    case PopcanFetchRequest::Redirect::kRefused:
++      Fail(PopcanFetchError::kNetwork);
++      return;
++  }
++}
++
++void PopcanFetch::OnBody(std::optional<std::string> body) {
++  const int error = loader_->NetError();
++  if (error == net::ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS) {
++    Fail(PopcanFetchError::kHostRefused);
++    return;
++  }
++  const bool truncated = body && body->size() > request_.max_bytes;
++  const network::mojom::URLResponseHead* head = loader_->ResponseInfo();
++  if (!head || !head->headers || !body ||
++      (error != net::OK &&
++       !(truncated && error == net::ERR_INSUFFICIENT_RESOURCES))) {
++    Fail(PopcanFetchError::kNetwork);
++    return;
++  }
++  if (truncated) {
++    body->resize(request_.max_bytes);
++  }
++  std::move(done_).Run(base::DictValue()
++                           .Set("ok", true)
++                           .Set("status", head->headers->response_code())
++                           .Set("url", loader_->GetFinalURL().spec())
++                           .Set("headers", ReadableHeaders(*head->headers))
++                           .Set("body", base::Base64Encode(*body))
++                           .Set("truncated", truncated));
++}
++
++void PopcanFetch::Fail(PopcanFetchError error) {
++  std::move(done_).Run(PopcanFetchFailure(error));
++}
++
++}  // namespace content
+diff --git a/content/browser/devtools/popcan_fetch.h b/content/browser/devtools/popcan_fetch.h
+new file mode 100644
+index 0000000..02a4035
+--- /dev/null
++++ b/content/browser/devtools/popcan_fetch.h
+@@ -0,0 +1,70 @@
++#ifndef CONTENT_BROWSER_DEVTOOLS_POPCAN_FETCH_H_
++#define CONTENT_BROWSER_DEVTOOLS_POPCAN_FETCH_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "content/browser/devtools/popcan_fetch_request.h"
++#include "services/network/public/mojom/url_response_head.mojom-forward.h"
++
++namespace net {
++struct RedirectInfo;
++}
++
++namespace network {
++class SharedURLLoaderFactory;
++class SimpleURLLoader;
++}  // namespace network
++
++namespace content {
++
++class BrowserContext;
++class DevToolsManagerDelegate;
++
++base::DictValue PopcanFetchFailure(PopcanFetchError error);
++
++// One request with the cookies and the connections of a slot, without a page.
++// Deleting it ends the request.
++class PopcanFetch {
++ public:
++  using DoneCallback = base::OnceCallback<void(base::DictValue)>;
++
++  // The time limit starts here. `done` may delete this.
++  PopcanFetch(PopcanFetchRequest request, DoneCallback done);
++  PopcanFetch(const PopcanFetch&) = delete;
++  PopcanFetch& operator=(const PopcanFetch&) = delete;
++  ~PopcanFetch();
++
++  bool started() const { return started_; }
++  void Start(DevToolsManagerDelegate* delegate);
++
++ private:
++  void LoadSlot(DevToolsManagerDelegate* delegate);
++  void OnSlotLoaded(BrowserContext* browser_context);
++  void Send();
++  void OnRedirect(const GURL& from,
++                  const net::RedirectInfo& redirect,
++                  const network::mojom::URLResponseHead& head,
++                  std::vector<std::string>* removed_headers);
++  void OnBody(std::optional<std::string> body);
++  void Fail(PopcanFetchError error);
++
++  PopcanFetchRequest request_;
++  DoneCallback done_;
++  bool started_ = false;
++  base::OneShotTimer time_limit_;
++  scoped_refptr<network::SharedURLLoaderFactory> factory_;
++  std::unique_ptr<network::SimpleURLLoader> loader_;
++  base::WeakPtrFactory<PopcanFetch> weak_factory_{this};
++};
++
++}  // namespace content
++
++#endif  // CONTENT_BROWSER_DEVTOOLS_POPCAN_FETCH_H_
+diff --git a/content/browser/devtools/popcan_fetch_request.cc b/content/browser/devtools/popcan_fetch_request.cc
+new file mode 100644
+index 0000000..60451fb
+--- /dev/null
++++ b/content/browser/devtools/popcan_fetch_request.cc
+@@ -0,0 +1,248 @@
++#include "content/browser/devtools/popcan_fetch_request.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/base64.h"
++#include "base/containers/fixed_flat_set.h"
++#include "base/json/json_reader.h"
++#include "base/strings/string_util.h"
++#include "base/values.h"
++#include "net/http/http_util.h"
++#include "url/origin.h"
++#include "url/url_constants.h"
++
++namespace content {
++namespace {
++
++constexpr int kMaxRestarts = 20;
++constexpr int kMaxTimeoutMs = 120'000;
++
++bool ReadString(const base::DictValue& dict,
++                std::string_view key,
++                std::string* out) {
++  const base::Value* value = dict.Find(key);
++  if (!value) {
++    return true;
++  }
++  if (!value->is_string()) {
++    return false;
++  }
++  *out = value->GetString();
++  return true;
++}
++
++bool ReadPositive(const base::DictValue& dict,
++                  std::string_view key,
++                  int limit,
++                  int* out) {
++  const base::Value* value = dict.Find(key);
++  if (!value) {
++    return true;
++  }
++  if (!value->is_int() || value->GetInt() <= 0) {
++    return false;
++  }
++  *out = std::min(value->GetInt(), limit);
++  return true;
++}
++
++bool ReadHosts(const base::DictValue& dict,
++               std::string_view key,
++               std::vector<std::string>* out) {
++  const base::Value* value = dict.Find(key);
++  if (!value) {
++    return true;
++  }
++  if (!value->is_list()) {
++    return false;
++  }
++  for (const base::Value& host : value->GetList()) {
++    if (!host.is_string() || host.GetString().empty()) {
++      return false;
++    }
++    out->push_back(base::ToLowerASCII(host.GetString()));
++  }
++  return true;
++}
++
++bool ReadHeaders(const base::DictValue& dict, net::HttpRequestHeaders* out) {
++  const base::Value* value = dict.Find("headers");
++  if (!value) {
++    return true;
++  }
++  if (!value->is_dict()) {
++    return false;
++  }
++  for (const auto [name, header] : value->GetDict()) {
++    if (!header.is_string() || !net::HttpUtil::IsValidHeaderName(name) ||
++        !net::HttpUtil::IsValidHeaderValue(header.GetString()) ||
++        !base::IsStringASCII(header.GetString()) ||
++        !net::HttpUtil::IsSafeHeader(name, header.GetString())) {
++      return false;
++    }
++    out->SetHeader(name, header.GetString());
++  }
++  return true;
++}
++
++bool IsSlot(std::string_view slot) {
++  return !slot.empty() && slot.size() <= 32 &&
++         std::ranges::all_of(slot, [](char c) {
++           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
++         });
++}
++
++bool Matches(const std::vector<std::string>& patterns, std::string_view host) {
++  return std::ranges::any_of(patterns, [host](std::string_view pattern) {
++    return pattern == "*" || pattern == host ||
++           (pattern.starts_with("*.") && host.ends_with(pattern.substr(1)));
++  });
++}
++
++}  // namespace
++
++std::string_view PopcanFetchErrorName(PopcanFetchError error) {
++  switch (error) {
++    case PopcanFetchError::kBadRequest:
++      return "bad_request";
++    case PopcanFetchError::kNoSlot:
++      return "no_slot";
++    case PopcanFetchError::kHostRefused:
++      return "host_refused";
++    case PopcanFetchError::kTimeout:
++      return "timeout";
++    case PopcanFetchError::kTooLarge:
++      return "too_large";
++    case PopcanFetchError::kNetwork:
++      return "network";
++  }
++}
++
++PopcanFetchRequest::PopcanFetchRequest() = default;
++PopcanFetchRequest::PopcanFetchRequest(PopcanFetchRequest&&) = default;
++PopcanFetchRequest& PopcanFetchRequest::operator=(PopcanFetchRequest&&) =
++    default;
++PopcanFetchRequest::~PopcanFetchRequest() = default;
++
++// static
++base::expected<PopcanFetchRequest, PopcanFetchError> PopcanFetchRequest::Parse(
++    std::string_view json) {
++  static constexpr auto kMethods = base::MakeFixedFlatSet<std::string_view>(
++      {"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"});
++  const auto bad_request = base::unexpected(PopcanFetchError::kBadRequest);
++
++  std::optional<base::DictValue> dict =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  if (!dict) {
++    return bad_request;
++  }
++  PopcanFetchRequest request;
++  std::string url;
++  std::string body;
++  int max_bytes = static_cast<int>(kMaxResponseBody);
++  int timeout_ms = static_cast<int>(request.timeout.InMilliseconds());
++  if (!ReadString(*dict, "url", &url) ||
++      !ReadString(*dict, "method", &request.method) ||
++      !ReadString(*dict, "body", &body) ||
++      !ReadString(*dict, "slot", &request.slot) ||
++      !ReadHeaders(*dict, &request.headers) ||
++      !ReadHosts(*dict, "allowHosts", &request.allow_hosts) ||
++      !ReadHosts(*dict, "denyHosts", &request.deny_hosts) ||
++      !ReadPositive(*dict, "maxBytes", max_bytes, &max_bytes) ||
++      !ReadPositive(*dict, "timeoutMs", kMaxTimeoutMs, &timeout_ms)) {
++    return bad_request;
++  }
++  request.url = GURL(url);
++  request.method = base::ToUpperASCII(request.method);
++  request.max_bytes = static_cast<size_t>(max_bytes);
++  request.timeout = base::Milliseconds(timeout_ms);
++  const bool reads = request.method == "GET" || request.method == "HEAD";
++  if (!request.url.is_valid() || !request.url.SchemeIs(url::kHttpsScheme) ||
++      request.url.has_username() || request.url.has_password() ||
++      !kMethods.contains(request.method) || !IsSlot(request.slot) ||
++      request.allow_hosts.empty() || (reads && !body.empty()) ||
++      !base::Base64Decode(body, &request.body)) {
++    return bad_request;
++  }
++  if (request.body.size() > kMaxRequestBody) {
++    return base::unexpected(PopcanFetchError::kTooLarge);
++  }
++  if (!request.AllowsUrl(request.url)) {
++    return base::unexpected(PopcanFetchError::kHostRefused);
++  }
++  return request;
++}
++
++bool PopcanFetchRequest::AllowsUrl(const GURL& target) const {
++  if (!target.is_valid() || !target.SchemeIs(url::kHttpsScheme) ||
++      target.has_username() || target.has_password() ||
++      target.HostIsIPAddress()) {
++    return false;
++  }
++  std::string_view host = target.host();
++  if (host.ends_with('.')) {
++    host.remove_suffix(1);
++  }
++  return !host.empty() && !Matches(deny_hosts, host) &&
++         Matches(allow_hosts, host);
++}
++
++net::HttpRequestHeaders PopcanFetchRequest::OrderedHeaders(
++    const Agent& agent) const {
++  net::HttpRequestHeaders ordered;
++  ordered.SetHeader("sec-ch-ua-platform", agent.platform);
++  for (net::HttpRequestHeaders::Iterator it(headers); it.GetNext();) {
++    if (!base::EqualsCaseInsensitiveASCII(
++            it.name(), net::HttpRequestHeaders::kAccept) &&
++        !base::EqualsCaseInsensitiveASCII(
++            it.name(), net::HttpRequestHeaders::kContentType)) {
++      ordered.SetHeader(it.name(), it.value());
++    }
++  }
++  ordered.SetHeader(net::HttpRequestHeaders::kUserAgent, agent.user_agent);
++  const std::optional<std::string> accept =
++      headers.GetHeader(net::HttpRequestHeaders::kAccept);
++  if (accept) {
++    ordered.SetHeader(net::HttpRequestHeaders::kAccept, *accept);
++  }
++  ordered.SetHeader("sec-ch-ua", agent.brands);
++  if (std::optional<std::string> type =
++          headers.GetHeader(net::HttpRequestHeaders::kContentType)) {
++    ordered.SetHeader(net::HttpRequestHeaders::kContentType, *type);
++  }
++  ordered.SetHeader("sec-ch-ua-mobile", agent.mobile);
++  if (!accept) {
++    ordered.SetHeader(net::HttpRequestHeaders::kAccept, "*/*");
++  }
++  return ordered;
++}
++
++PopcanFetchRequest::Redirect PopcanFetchRequest::OnRedirect(
++    const GURL& from,
++    const GURL& to,
++    const std::string& to_method) {
++  if (!AllowsUrl(to)) {
++    return Redirect::kHostRefused;
++  }
++  if (url::IsSameOriginWith(from, to)) {
++    return Redirect::kFollow;
++  }
++  if ((to_method != "GET" && to_method != "HEAD") ||
++      ++restarts_ > kMaxRestarts) {
++    return Redirect::kRefused;
++  }
++  net::HttpRequestHeaders kept;
++  for (const char* name : {"Accept", "Accept-Language"}) {
++    if (std::optional<std::string> value = headers.GetHeader(name)) {
++      kept.SetHeader(name, *value);
++    }
++  }
++  url = to;
++  method = to_method;
++  headers = std::move(kept);
++  body.clear();
++  return Redirect::kStartOver;
++}
++
++}  // namespace content
+diff --git a/content/browser/devtools/popcan_fetch_request.h b/content/browser/devtools/popcan_fetch_request.h
+new file mode 100644
+index 0000000..3945e81
+--- /dev/null
++++ b/content/browser/devtools/popcan_fetch_request.h
+@@ -0,0 +1,77 @@
++#ifndef CONTENT_BROWSER_DEVTOOLS_POPCAN_FETCH_REQUEST_H_
++#define CONTENT_BROWSER_DEVTOOLS_POPCAN_FETCH_REQUEST_H_
++
++#include <stddef.h>
++
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/time/time.h"
++#include "base/types/expected.h"
++#include "content/common/content_export.h"
++#include "net/http/http_request_headers.h"
++#include "url/gurl.h"
++
++namespace content {
++
++enum class PopcanFetchError {
++  kBadRequest,
++  kNoSlot,
++  kHostRefused,
++  kTimeout,
++  kTooLarge,
++  kNetwork,
++};
++
++CONTENT_EXPORT std::string_view PopcanFetchErrorName(PopcanFetchError error);
++
++struct CONTENT_EXPORT PopcanFetchRequest {
++  enum class Redirect { kFollow, kStartOver, kHostRefused, kRefused };
++
++  static constexpr size_t kMaxRequestBody = 512 * 1024;
++  static constexpr size_t kMaxResponseBody = 1024 * 1024;
++
++  PopcanFetchRequest();
++  PopcanFetchRequest(PopcanFetchRequest&&);
++  PopcanFetchRequest& operator=(PopcanFetchRequest&&);
++  ~PopcanFetchRequest();
++
++  static base::expected<PopcanFetchRequest, PopcanFetchError> Parse(
++      std::string_view json);
++
++  bool AllowsUrl(const GURL& target) const;
++
++  struct Agent {
++    std::string user_agent;
++    std::string platform;
++    std::string brands;
++    std::string mobile;
++  };
++  // The headers in the order a page sends them.
++  net::HttpRequestHeaders OrderedHeaders(const Agent& agent) const;
++
++  // A redirect to another origin starts over as a request of that origin,
++  // without the body and without the headers that were meant for the first one.
++  Redirect OnRedirect(const GURL& from,
++                      const GURL& to,
++                      const std::string& to_method);
++
++  GURL url;
++  std::string method = "GET";
++  net::HttpRequestHeaders headers;
++  std::string body;
++  std::string slot;
++  std::vector<std::string> allow_hosts;
++  std::vector<std::string> deny_hosts;
++  size_t max_bytes = kMaxResponseBody;
++  base::TimeDelta timeout = base::Seconds(30);
++
++ private:
++  int restarts_ = 0;
++};
++
++}  // namespace content
++
++#endif  // CONTENT_BROWSER_DEVTOOLS_POPCAN_FETCH_REQUEST_H_
+diff --git a/content/browser/devtools/popcan_fetch_request_unittest.cc b/content/browser/devtools/popcan_fetch_request_unittest.cc
+new file mode 100644
+index 0000000..5a5e226
+--- /dev/null
++++ b/content/browser/devtools/popcan_fetch_request_unittest.cc
+@@ -0,0 +1,222 @@
++#include "content/browser/devtools/popcan_fetch_request.h"
++
++#include <string>
++#include <utility>
++
++#include "base/base64.h"
++#include "base/json/json_writer.h"
++#include "base/values.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace content {
++namespace {
++
++using Redirect = PopcanFetchRequest::Redirect;
++
++base::DictValue Minimal() {
++  return base::DictValue()
++      .Set("url", "https://api.example.com/items?page=2")
++      .Set("slot", "display_0")
++      .Set("allowHosts", base::ListValue().Append("*.example.com"));
++}
++
++base::expected<PopcanFetchRequest, PopcanFetchError> Parse(
++    const base::DictValue& dict) {
++  return PopcanFetchRequest::Parse(base::WriteJson(dict).value());
++}
++
++std::string ErrorOf(const base::DictValue& dict) {
++  auto request = Parse(dict);
++  return request.has_value()
++             ? "ok"
++             : std::string(PopcanFetchErrorName(request.error()));
++}
++
++TEST(PopcanFetchRequestTest, Defaults) {
++  auto request = Parse(Minimal());
++  ASSERT_TRUE(request.has_value());
++  EXPECT_EQ("GET", request->method);
++  EXPECT_EQ("display_0", request->slot);
++  EXPECT_EQ(1024u * 1024u, request->max_bytes);
++  EXPECT_EQ(base::Seconds(30), request->timeout);
++  EXPECT_TRUE(request->body.empty());
++}
++
++TEST(PopcanFetchRequestTest, Everything) {
++  auto request = Parse(
++      Minimal()
++          .Set("method", "post")
++          .Set("body", base::Base64Encode("{}"))
++          .Set("headers", base::DictValue()
++                              .Set("Content-Type", "application/json")
++                              .Set("X-Requested-With", "XMLHttpRequest"))
++          .Set("maxBytes", 5'000'000)
++          .Set("timeoutMs", 900'000));
++  ASSERT_TRUE(request.has_value());
++  EXPECT_EQ("POST", request->method);
++  EXPECT_EQ("{}", request->body);
++  EXPECT_EQ("application/json", request->headers.GetHeader("content-type"));
++  EXPECT_EQ(PopcanFetchRequest::kMaxResponseBody, request->max_bytes);
++  EXPECT_EQ(base::Seconds(120), request->timeout);
++}
++
++TEST(PopcanFetchRequestTest, BadRequests) {
++  EXPECT_FALSE(PopcanFetchRequest::Parse("").has_value());
++  EXPECT_FALSE(PopcanFetchRequest::Parse("[]").has_value());
++  for (const char* key : {"url", "slot", "allowHosts"}) {
++    base::DictValue dict = Minimal();
++    dict.Remove(key);
++    EXPECT_EQ("bad_request", ErrorOf(dict)) << key;
++    EXPECT_EQ("bad_request", ErrorOf(Minimal().Set(key, 1))) << key;
++  }
++  EXPECT_EQ("bad_request",
++            ErrorOf(Minimal().Set("allowHosts", base::ListValue())));
++  EXPECT_EQ("bad_request",
++            ErrorOf(Minimal().Set("allowHosts", base::ListValue().Append(""))));
++  EXPECT_EQ("bad_request", ErrorOf(Minimal().Set("denyHosts", "a.com")));
++  for (const char* url :
++       {"", "http://api.example.com/", "wss://api.example.com/",
++        "file:///etc/hosts", "https://me:pw@api.example.com/", "https://"}) {
++    EXPECT_EQ("bad_request", ErrorOf(Minimal().Set("url", url))) << url;
++  }
++  for (const char* slot : {"", "../Default", "a b", "a.b",
++                           "123456789012345678901234567890123"}) {
++    EXPECT_EQ("bad_request", ErrorOf(Minimal().Set("slot", slot))) << slot;
++  }
++  EXPECT_EQ("bad_request", ErrorOf(Minimal().Set("method", "TRACE")));
++  EXPECT_EQ("bad_request", ErrorOf(Minimal().Set("maxBytes", 0)));
++  EXPECT_EQ("bad_request", ErrorOf(Minimal().Set("timeoutMs", -1)));
++  EXPECT_EQ("bad_request",
++            ErrorOf(Minimal().Set("body", base::Base64Encode("on a GET"))));
++  EXPECT_EQ("bad_request",
++            ErrorOf(Minimal().Set("method", "POST").Set("body", "%%%")));
++}
++
++TEST(PopcanFetchRequestTest, HeadersOfTheBrowserAreRefused) {
++  for (const char* name :
++       {"Cookie", "HOST", "origin", "Referer", "User-Agent", "Sec-Fetch-Site",
++        "sec-ch-ua", "Content-Length", "bad name"}) {
++    EXPECT_EQ("bad_request",
++              ErrorOf(Minimal().Set("headers",
++                                    base::DictValue().Set(name, "x"))))
++        << name;
++  }
++  EXPECT_EQ("bad_request",
++            ErrorOf(Minimal().Set(
++                "headers", base::DictValue().Set("X-A", "1\r\nCookie: a=b"))));
++}
++
++TEST(PopcanFetchRequestTest, BodyLimit) {
++  base::DictValue dict = Minimal();
++  dict.Set("method", "PUT");
++  dict.Set("body", base::Base64Encode(std::string(512 * 1024, 'a')));
++  EXPECT_EQ("ok", ErrorOf(dict));
++  dict.Set("body", base::Base64Encode(std::string(512 * 1024 + 1, 'a')));
++  EXPECT_EQ("too_large", ErrorOf(dict));
++}
++
++TEST(PopcanFetchRequestTest, Hosts) {
++  auto request =
++      Parse(Minimal()
++                .Set("allowHosts", base::ListValue()
++                                       .Append("*.Example.com")
++                                       .Append("shop.test"))
++                .Set("denyHosts", base::ListValue().Append("ads.example.com")));
++  ASSERT_TRUE(request.has_value());
++  for (const char* url : {"https://a.example.com/", "https://A.B.EXAMPLE.com./",
++                          "https://shop.test:8443/"}) {
++    EXPECT_TRUE(request->AllowsUrl(GURL(url))) << url;
++  }
++  for (const char* url :
++       {"https://example.com/", "https://badexample.com/",
++        "https://ads.example.com/", "https://www.shop.test/",
++        "http://a.example.com/", "https://a.example.com.evil.test/",
++        "https://a.example.com@evil.test/", "https://127.0.0.1/", "about:blank",
++        ""}) {
++    EXPECT_FALSE(request->AllowsUrl(GURL(url))) << url;
++  }
++  EXPECT_EQ("host_refused", ErrorOf(Minimal().Set("url", "https://evil.test")));
++  EXPECT_EQ("host_refused",
++            ErrorOf(Minimal()
++                        .Set("url", "https://10.0.0.1/")
++                        .Set("allowHosts", base::ListValue().Append("*"))));
++}
++
++TEST(PopcanFetchRequestTest, RedirectWithinTheOrigin) {
++  auto request = Parse(Minimal().Set("method", "POST"));
++  ASSERT_TRUE(request.has_value());
++  EXPECT_EQ(Redirect::kFollow,
++            request->OnRedirect(request->url,
++                                GURL("https://api.example.com/other"), "POST"));
++}
++
++TEST(PopcanFetchRequestTest, RedirectToAnotherOrigin) {
++  auto request = Parse(
++      Minimal()
++          .Set("method", "POST")
++          .Set("body", base::Base64Encode("secret"))
++          .Set("headers", base::DictValue()
++                              .Set("Accept", "text/html")
++                              .Set("Authorization", "Bearer secret")
++                              .Set("X-Api-Key", "secret")));
++  ASSERT_TRUE(request.has_value());
++  const GURL to("https://www.example.com/home");
++  EXPECT_EQ(Redirect::kHostRefused,
++            request->OnRedirect(request->url, GURL("https://evil.test/"),
++                                "GET"));
++  EXPECT_EQ(Redirect::kHostRefused,
++            request->OnRedirect(request->url, GURL("http://www.example.com/"),
++                                "GET"));
++  EXPECT_EQ(Redirect::kRefused, request->OnRedirect(request->url, to, "POST"));
++  EXPECT_EQ("secret", request->body);
++
++  EXPECT_EQ(Redirect::kStartOver, request->OnRedirect(request->url, to, "GET"));
++  EXPECT_EQ(to, request->url);
++  EXPECT_EQ("GET", request->method);
++  EXPECT_TRUE(request->body.empty());
++  EXPECT_EQ("text/html", request->headers.GetHeader("Accept"));
++  EXPECT_FALSE(request->headers.HasHeader("Authorization"));
++  EXPECT_FALSE(request->headers.HasHeader("X-Api-Key"));
++}
++
++std::string OrderOf(base::DictValue headers) {
++  auto request = Parse(Minimal().Set("headers", std::move(headers)));
++  if (!request.has_value()) {
++    return "bad";
++  }
++  std::string names;
++  const net::HttpRequestHeaders ordered = request->OrderedHeaders(
++      {.user_agent = "a", .platform = "p", .brands = "b", .mobile = "?1"});
++  for (net::HttpRequestHeaders::Iterator it(ordered); it.GetNext();) {
++    names += it.name() + " ";
++  }
++  return names;
++}
++
++TEST(PopcanFetchRequestTest, HeadersComeInTheOrderOfAPage) {
++  EXPECT_EQ(
++      "sec-ch-ua-platform X-Own User-Agent sec-ch-ua sec-ch-ua-mobile Accept ",
++      OrderOf(base::DictValue().Set("X-Own", "1")));
++  EXPECT_EQ(
++      "sec-ch-ua-platform X-Own User-Agent Accept sec-ch-ua Content-Type "
++      "sec-ch-ua-mobile ",
++      OrderOf(base::DictValue()
++                  .Set("Content-Type", "application/json")
++                  .Set("X-Own", "1")
++                  .Set("Accept", "application/json")));
++}
++
++TEST(PopcanFetchRequestTest, RedirectLoopEnds) {
++  auto request = Parse(Minimal());
++  ASSERT_TRUE(request.has_value());
++  const GURL a("https://a.example.com/");
++  const GURL b("https://b.example.com/");
++  for (int i = 0; i < 20; ++i) {
++    ASSERT_EQ(Redirect::kStartOver,
++              request->OnRedirect(i % 2 ? b : a, i % 2 ? a : b, "GET"));
++  }
++  EXPECT_EQ(Redirect::kRefused, request->OnRedirect(a, b, "GET"));
++}
++
++}  // namespace
++}  // namespace content
+diff --git a/content/public/browser/devtools_manager_delegate.cc b/content/public/browser/devtools_manager_delegate.cc
+index 66a0391..9bf41fd 100644
+--- a/content/public/browser/devtools_manager_delegate.cc
++++ b/content/public/browser/devtools_manager_delegate.cc
+@@ -157,5 +157,11 @@ void DevToolsManagerDelegate::AcceptDebugging(AcceptCallback callback) {
+ 
+ void DevToolsManagerDelegate::SetActiveWebSocketConnections(size_t count) {}
+ 
++void DevToolsManagerDelegate::LoadPopcanSlot(
++    const std::string& slot,
++    base::OnceCallback<void(BrowserContext*)> callback) {
++  std::move(callback).Run(nullptr);
++}
++
+ DevToolsManagerDelegate::~DevToolsManagerDelegate() = default;
+ }  // namespace content
+diff --git a/content/public/browser/devtools_manager_delegate.h b/content/public/browser/devtools_manager_delegate.h
+index efa1830..52dae05 100644
+--- a/content/public/browser/devtools_manager_delegate.h
++++ b/content/public/browser/devtools_manager_delegate.h
+@@ -236,6 +236,12 @@ class CONTENT_EXPORT DevToolsManagerDelegate {
+   // The embedder can use this information to update the UI.
+   virtual void SetActiveWebSocketConnections(size_t count);
+ 
++  // Loads the profile of a slot. Runs `callback` with null when there is none
++  // and never creates it.
++  virtual void LoadPopcanSlot(
++      const std::string& slot,
++      base::OnceCallback<void(BrowserContext*)> callback);
++
+   virtual ~DevToolsManagerDelegate();
+ };
+ 
+diff --git a/content/test/BUILD.gn b/content/test/BUILD.gn
+index 0f8cb79..c602bc4 100644
+--- a/content/test/BUILD.gn
++++ b/content/test/BUILD.gn
+@@ -2686,6 +2686,7 @@ test("content_unittests") {
+     "../browser/declarative_performance_observer/declarative_performance_observer_store_unittest.cc",
+     "../browser/declarative_performance_observer/declarative_performance_observer_unittest.cc",
+     "../browser/device_posture/device_posture_provider_impl_unittest.cc",
++    "../browser/devtools/popcan_fetch_request_unittest.cc",
+     "../browser/devtools/devtools_agent_host_impl_unittest.cc",
+     "../browser/devtools/devtools_background_services_context_impl_unittest.cc",
+     "../browser/devtools/devtools_http_handler_unittest.cc",
