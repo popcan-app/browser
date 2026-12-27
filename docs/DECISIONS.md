@@ -197,3 +197,18 @@ Amends Decision 5. One set of sign-ins now serves the whole phone, in the profil
 - **A profile that cannot be opened,** because it was deleted, closes the window. It got the last used profile before.
 - **Chromium's menu.** Chromium 160 can add a profile there but opens no window in it, so there is no choice of a person to respect yet. When a version opens one, its window has to name the profile.
 - **Left as it is.** "New window" in the menu of a separate session opens a shared window, because nobody named a profile. The page of downloads and the settings inside a tab (large screens) show the shared profile in every window.
+
+## 26. A profile is deleted while Chromium runs (2026-12-27)
+
+`device` could only delete the files of a removed session when Chromium had no window, which on some phones is never. `patches/10-devtools-delete-slot.patch` adds `POST /json/popcan/delete` beside the request of Decision 24, on the same socket for `root` and `shell` only. The meta-data `app.popcan.browser.DELETE` = `1` in Chromium's manifest tells the device that it is there.
+
+In: `{"slot": "<name>"}`. Out, with HTTP 200: `{"ok": true}`, or `{"ok": false, "error": ...}` with `bad_request` (no valid name, or the shared `display_0`), `no_slot` or `in_use` (a window, an incognito page or a request of Decision 24 uses it). Another method gets 405, an older browser answers 404.
+
+- **A loaded profile** goes through Chromium's own `DeleteProfileHelper`. The answer comes when its cookies and storage are cleared; history, cache and the rest are wiped right after. The object stays in memory and the folder on disk until the next start, because Chromium on Android never unloads a profile.
+- **A profile that is not loaded** is taken off the list and its folder deleted, and the answer comes after that. `DeleteProfileHelper` would load it first and keep it in memory until the next start.
+- **The name is spent until the next start of Chromium.** A deleted profile cannot be opened again before, so a new session of the same name needs another slot. `device` does that already.
+- An open window counts, also without a page: its next page would be written to a deleted profile.
+
+A caller that hangs up does not stop the deletion. The check of the name has a unit test.
+
+`POST /json/popcan/clear` with `{"slot", "site"?}` empties a profile instead, also the shared one and also with its windows open. Without `site` everything goes. With it, a host name without a port, what pages of the host and its subdomains stored goes on every port; the cookies of one site stay with the caller, because DevTools can already delete them. DevTools clears storage only by exact origin and knows no list of them, so `device` had to guess the hosts and missed some. Errors: `bad_request`, `no_slot`. The same meta-data stands for both.

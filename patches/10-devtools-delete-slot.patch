@@ -1,0 +1,405 @@
+diff --git a/chrome/android/java/AndroidManifest.xml b/chrome/android/java/AndroidManifest.xml
+index 714e34e..132d16b 100644
+--- a/chrome/android/java/AndroidManifest.xml
++++ b/chrome/android/java/AndroidManifest.xml
+@@ -1449,6 +1449,7 @@ by a child template that "extends" this file.
+       {% endif %}
+ 
+       <meta-data android:name="app.popcan.browser.FETCH" android:value="1" />
++      <meta-data android:name="app.popcan.browser.DELETE" android:value="1" />
+ 
+       <!-- Cast support -->
+       <meta-data
+diff --git a/chrome/browser/android/devtools_manager_delegate_android.cc b/chrome/browser/android/devtools_manager_delegate_android.cc
+index 8cca982..dd6ccb9 100644
+--- a/chrome/browser/android/devtools_manager_delegate_android.cc
++++ b/chrome/browser/android/devtools_manager_delegate_android.cc
+@@ -10,10 +10,14 @@
+ 
+ #include "base/containers/span.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/json/json_writer.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/task/thread_pool.h"
++#include "base/time/time.h"
+ #include "base/values.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/android/tab_android.h"
+@@ -22,8 +26,11 @@
+ #include "chrome/browser/devtools/devtools_availability_checker.h"
+ #include "chrome/browser/devtools/devtools_browser_context_manager.h"
+ #include "chrome/browser/devtools/devtools_window.h"
++#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_metrics.h"
+ #include "chrome/browser/ui/android/tab_model/tab_model.h"
+ #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
+ #include "chrome/grit/browser_resources.h"
+@@ -33,9 +40,12 @@
+ #include "content/public/browser/devtools_external_agent_proxy.h"
+ #include "content/public/browser/devtools_external_agent_proxy_delegate.h"
+ #include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"
+ #include "extensions/buildflags/buildflags.h"
++#include "services/network/public/mojom/cookie_manager.mojom.h"
++#include "third_party/blink/public/common/storage_key/storage_key.h"
+ #include "ui/android/window_android.h"
+ #include "ui/base/resource/resource_bundle.h"
+ 
+@@ -342,6 +352,86 @@ void DevToolsManagerDelegateAndroid::LoadPopcanSlot(
+           std::move(callback)));
+ }
+ 
++void DevToolsManagerDelegateAndroid::DeletePopcanSlot(
++    const std::string& slot,
++    base::OnceCallback<void(std::string)> callback) {
++  ProfileManager* profiles = g_browser_process->profile_manager();
++  const base::FilePath path =
++      profiles->user_data_dir().AppendASCII("popcan_slot_" + slot);
++  ProfileAttributesStorage& storage = profiles->GetProfileAttributesStorage();
++  if (!storage.GetProfileAttributesWithPath(path)) {
++    std::move(callback).Run("no_slot");
++    return;
++  }
++  Profile* profile = profiles->GetProfileByPath(path);
++  if (!profile) {
++    // Loading it only to delete it would keep it in memory until a restart.
++    MarkProfileDirectoryForDeletion(path);
++    storage.RemoveProfile(path);
++    base::ThreadPool::PostTask(
++        FROM_HERE, {base::MayBlock()},
++        base::BindOnce(&NukeProfileFromDisk, path,
++                       base::BindOnce(std::move(callback), std::string())));
++    return;
++  }
++  bool in_use = profile->HasAnyOffTheRecordProfile();
++  TabModelList::ForEach(profile, [&in_use](TabModel* model) {
++    in_use |= model->GetTabModelType() == TabModel::TabModelType::kStandard;
++    return !in_use;
++  });
++  if (in_use) {
++    std::move(callback).Run("in_use");
++    return;
++  }
++  profile->GetDefaultStoragePartition()->ClearData(
++      content::StoragePartition::REMOVE_DATA_MASK_ALL, blink::StorageKey(),
++      base::Time(), base::Time::Max(),
++      base::BindOnce(std::move(callback), std::string()));
++  profiles->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
++      path, base::DoNothing(), ProfileMetrics::DELETE_PROFILE_SETTINGS);
++}
++
++void DevToolsManagerDelegateAndroid::ClearPopcanSlot(
++    const std::string& slot,
++    const std::string& site,
++    base::OnceCallback<void(std::string)> callback) {
++  LoadPopcanSlot(
++      slot,
++      base::BindOnce(
++          [](std::string site, base::OnceCallback<void(std::string)> callback,
++             content::BrowserContext* profile) {
++            if (!profile) {
++              std::move(callback).Run("no_slot");
++              return;
++            }
++            using Partition = content::StoragePartition;
++            uint32_t mask = Partition::REMOVE_DATA_MASK_ALL;
++            Partition::StorageKeyPolicyMatcherFunction matcher;
++            if (!site.empty()) {
++              mask = Partition::REMOVE_DATA_MASK_FILE_SYSTEMS |
++                     Partition::REMOVE_DATA_MASK_INDEXEDDB |
++                     Partition::REMOVE_DATA_MASK_LOCAL_STORAGE |
++                     Partition::REMOVE_DATA_MASK_SERVICE_WORKERS |
++                     Partition::REMOVE_DATA_MASK_CACHE_STORAGE;
++              matcher = base::BindRepeating(
++                  [](const std::string& site, const blink::StorageKey& key,
++                     storage::SpecialStoragePolicy*) {
++                    const std::string& host = key.origin().host();
++                    return host == site ||
++                           host.ends_with(base::StrCat({".", site}));
++                  },
++                  site);
++            }
++            profile->GetDefaultStoragePartition()->ClearData(
++                mask, /*filter_builder=*/nullptr, std::move(matcher),
++                network::mojom::CookieDeletionFilter::New(),
++                /*perform_storage_cleanup=*/site.empty(), base::Time(),
++                base::Time::Max(),
++                base::BindOnce(std::move(callback), std::string()));
++          },
++          site, std::move(callback)));
++}
++
+ std::string DevToolsManagerDelegateAndroid::GetTargetType(
+     content::WebContents* web_contents) {
+   if (!web_contents) {
+diff --git a/chrome/browser/android/devtools_manager_delegate_android.h b/chrome/browser/android/devtools_manager_delegate_android.h
+index 11e1e75..c04edcb 100644
+--- a/chrome/browser/android/devtools_manager_delegate_android.h
++++ b/chrome/browser/android/devtools_manager_delegate_android.h
+@@ -59,6 +59,11 @@ class DevToolsManagerDelegateAndroid : public content::DevToolsManagerDelegate {
+   void LoadPopcanSlot(
+       const std::string& slot,
+       base::OnceCallback<void(content::BrowserContext*)> callback) override;
++  void DeletePopcanSlot(const std::string& slot,
++                        base::OnceCallback<void(std::string)> callback) override;
++  void ClearPopcanSlot(const std::string& slot,
++                       const std::string& site,
++                       base::OnceCallback<void(std::string)> callback) override;
+ 
+   base::flat_map<content::DevToolsAgentHostClientChannel*,
+                  std::unique_ptr<ChromeDevToolsSessionAndroid>>
+diff --git a/content/browser/devtools/devtools_http_handler.cc b/content/browser/devtools/devtools_http_handler.cc
+index 9ff28f2..2fb1d1c 100644
+--- a/content/browser/devtools/devtools_http_handler.cc
++++ b/content/browser/devtools/devtools_http_handler.cc
+@@ -647,13 +647,20 @@ void DevToolsHttpHandler::OnJsonRequest(
+     return;
+   }
+ 
+-  if (command == "popcan" && target_id == "fetch") {
++  if (command == "popcan" && (target_id == "fetch" || target_id == "delete" ||
++                              target_id == "clear")) {
+     if (info.method != net::HttpRequestHeaders::kPostMethod) {
+       SendJson(connection_id, net::HTTP_METHOD_NOT_ALLOWED, std::nullopt,
+                "POST only");
+       return;
+     }
+-    OnPopcanFetch(connection_id, info.data);
++    if (target_id == "delete") {
++      OnPopcanDelete(connection_id, info.data);
++    } else if (target_id == "clear") {
++      OnPopcanClear(connection_id, info.data);
++    } else {
++      OnPopcanFetch(connection_id, info.data);
++    }
+     return;
+   }
+ 
+@@ -980,6 +987,46 @@ void DevToolsHttpHandler::OnPopcanFetchDone(int connection_id,
+   StartPopcanFetches();
+ }
+ 
++void DevToolsHttpHandler::OnPopcanDelete(int connection_id,
++                                         const std::string& body) {
++  const std::optional<std::string> slot = ParsePopcanDelete(body);
++  if (!slot) {
++    OnPopcanDeleteDone(connection_id, "bad_request");
++    return;
++  }
++  if (std::ranges::any_of(popcan_fetches_, [&slot](const auto& entry) {
++        return entry.second->slot() == *slot;
++      })) {
++    OnPopcanDeleteDone(connection_id, "in_use");
++    return;
++  }
++  delegate_->DeletePopcanSlot(
++      *slot, base::BindOnce(&DevToolsHttpHandler::OnPopcanDeleteDone,
++                            weak_factory_.GetWeakPtr(), connection_id));
++}
++
++void DevToolsHttpHandler::OnPopcanClear(int connection_id,
++                                        const std::string& body) {
++  const std::optional<PopcanClear> clear = ParsePopcanClear(body);
++  if (!clear) {
++    OnPopcanDeleteDone(connection_id, "bad_request");
++    return;
++  }
++  delegate_->ClearPopcanSlot(
++      clear->slot, clear->site,
++      base::BindOnce(&DevToolsHttpHandler::OnPopcanDeleteDone,
++                     weak_factory_.GetWeakPtr(), connection_id));
++}
++
++void DevToolsHttpHandler::OnPopcanDeleteDone(int connection_id,
++                                             std::string error) {
++  auto answer = base::DictValue().Set("ok", error.empty());
++  if (!error.empty()) {
++    answer.Set("error", error);
++  }
++  SendJson(connection_id, net::HTTP_OK, answer, "");
++}
++
+ void DevToolsHttpHandler::StartPopcanFetches() {
+   constexpr int kMaxRunning = 4;
+   int running = std::ranges::count_if(
+diff --git a/content/browser/devtools/devtools_http_handler.h b/content/browser/devtools/devtools_http_handler.h
+index df73f7c..d372994 100644
+--- a/content/browser/devtools/devtools_http_handler.h
++++ b/content/browser/devtools/devtools_http_handler.h
+@@ -88,6 +88,9 @@ class DevToolsHttpHandler {
+   void OnClose(int connection_id);
+   void OnPopcanFetch(int connection_id, const std::string& body);
+   void OnPopcanFetchDone(int connection_id, base::DictValue answer);
++  void OnPopcanDelete(int connection_id, const std::string& body);
++  void OnPopcanClear(int connection_id, const std::string& body);
++  void OnPopcanDeleteDone(int connection_id, std::string error);
+   void StartPopcanFetches();
+ 
+   void ServerStarted(std::unique_ptr<base::Thread> thread,
+diff --git a/content/browser/devtools/popcan_fetch.h b/content/browser/devtools/popcan_fetch.h
+index 02a4035..a9003fe 100644
+--- a/content/browser/devtools/popcan_fetch.h
++++ b/content/browser/devtools/popcan_fetch.h
+@@ -43,6 +43,7 @@ class PopcanFetch {
+   ~PopcanFetch();
+ 
+   bool started() const { return started_; }
++  const std::string& slot() const { return request_.slot; }
+   void Start(DevToolsManagerDelegate* delegate);
+ 
+  private:
+diff --git a/content/browser/devtools/popcan_fetch_request.cc b/content/browser/devtools/popcan_fetch_request.cc
+index 60451fb..d458df4 100644
+--- a/content/browser/devtools/popcan_fetch_request.cc
++++ b/content/browser/devtools/popcan_fetch_request.cc
+@@ -119,6 +119,32 @@ std::string_view PopcanFetchErrorName(PopcanFetchError error) {
+   }
+ }
+ 
++std::optional<std::string> ParsePopcanDelete(std::string_view json) {
++  std::optional<base::DictValue> dict =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  const std::string* slot = dict ? dict->FindString("slot") : nullptr;
++  if (!slot || !IsSlot(*slot) || *slot == "display_0" || *slot == "default") {
++    return std::nullopt;
++  }
++  return *slot;
++}
++
++std::optional<PopcanClear> ParsePopcanClear(std::string_view json) {
++  std::optional<base::DictValue> dict =
++      base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  PopcanClear clear;
++  if (!dict || !ReadString(*dict, "slot", &clear.slot) ||
++      !ReadString(*dict, "site", &clear.site) || !IsSlot(clear.slot) ||
++      (dict->contains("site") && clear.site.empty()) ||
++      !std::ranges::all_of(clear.site, [](char c) {
++        return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '-' ||
++               c == '.';
++      })) {
++    return std::nullopt;
++  }
++  return clear;
++}
++
+ PopcanFetchRequest::PopcanFetchRequest() = default;
+ PopcanFetchRequest::PopcanFetchRequest(PopcanFetchRequest&&) = default;
+ PopcanFetchRequest& PopcanFetchRequest::operator=(PopcanFetchRequest&&) =
+diff --git a/content/browser/devtools/popcan_fetch_request.h b/content/browser/devtools/popcan_fetch_request.h
+index 3945e81..637c9b8 100644
+--- a/content/browser/devtools/popcan_fetch_request.h
++++ b/content/browser/devtools/popcan_fetch_request.h
+@@ -27,6 +27,20 @@ enum class PopcanFetchError {
+ 
+ CONTENT_EXPORT std::string_view PopcanFetchErrorName(PopcanFetchError error);
+ 
++// The slot of a request to delete it. Never the shared one.
++CONTENT_EXPORT std::optional<std::string> ParsePopcanDelete(
++    std::string_view json);
++
++struct PopcanClear {
++  std::string slot;
++  std::string site;
++};
++
++// What to clear: one host and its subdomains, or everything in the slot when no
++// host is named. The shared slot is allowed.
++CONTENT_EXPORT std::optional<PopcanClear> ParsePopcanClear(
++    std::string_view json);
++
+ struct CONTENT_EXPORT PopcanFetchRequest {
+   enum class Redirect { kFollow, kStartOver, kHostRefused, kRefused };
+ 
+diff --git a/content/browser/devtools/popcan_fetch_request_unittest.cc b/content/browser/devtools/popcan_fetch_request_unittest.cc
+index 5a5e226..fecbab4 100644
+--- a/content/browser/devtools/popcan_fetch_request_unittest.cc
++++ b/content/browser/devtools/popcan_fetch_request_unittest.cc
+@@ -32,6 +32,34 @@ std::string ErrorOf(const base::DictValue& dict) {
+              : std::string(PopcanFetchErrorName(request.error()));
+ }
+ 
++TEST(PopcanDeleteTest, NamesOneSeparateSlot) {
++  EXPECT_EQ("r_1f-2", ParsePopcanDelete(R"({"slot":"r_1f-2"})"));
++  EXPECT_EQ("display_3", ParsePopcanDelete(R"({"slot":"display_3"})"));
++  for (const char* json :
++       {"", "[]", "{}", R"({"slot":1})", R"({"slot":""})",
++        R"({"slot":"display_0"})", R"({"slot":"default"})",
++        R"({"slot":"a/../b"})", R"({"slot":"a.b"})",
++        R"({"slot":"123456789012345678901234567890123"})"}) {
++    EXPECT_FALSE(ParsePopcanDelete(json)) << json;
++  }
++}
++
++TEST(PopcanClearTest, NamesASlotAndMaybeASite) {
++  auto all = ParsePopcanClear(R"({"slot":"display_0"})");
++  ASSERT_TRUE(all);
++  EXPECT_EQ("display_0", all->slot);
++  EXPECT_EQ("", all->site);
++  auto one = ParsePopcanClear(R"({"slot":"r_1","site":"shop.example"})");
++  ASSERT_TRUE(one);
++  EXPECT_EQ("shop.example", one->site);
++  for (const char* json :
++       {"", "{}", R"({"slot":"a/b"})", R"({"slot":"a","site":""})",
++        R"({"slot":"a","site":1})", R"({"slot":"a","site":"*"})",
++        R"({"slot":"a","site":"shop.example:8443"})"}) {
++    EXPECT_FALSE(ParsePopcanClear(json)) << json;
++  }
++}
++
+ TEST(PopcanFetchRequestTest, Defaults) {
+   auto request = Parse(Minimal());
+   ASSERT_TRUE(request.has_value());
+diff --git a/content/public/browser/devtools_manager_delegate.cc b/content/public/browser/devtools_manager_delegate.cc
+index 9bf41fd..e317840 100644
+--- a/content/public/browser/devtools_manager_delegate.cc
++++ b/content/public/browser/devtools_manager_delegate.cc
+@@ -163,5 +163,18 @@ void DevToolsManagerDelegate::LoadPopcanSlot(
+   std::move(callback).Run(nullptr);
+ }
+ 
++void DevToolsManagerDelegate::DeletePopcanSlot(
++    const std::string& slot,
++    base::OnceCallback<void(std::string)> callback) {
++  std::move(callback).Run("no_slot");
++}
++
++void DevToolsManagerDelegate::ClearPopcanSlot(
++    const std::string& slot,
++    const std::string& site,
++    base::OnceCallback<void(std::string)> callback) {
++  std::move(callback).Run("no_slot");
++}
++
+ DevToolsManagerDelegate::~DevToolsManagerDelegate() = default;
+ }  // namespace content
+diff --git a/content/public/browser/devtools_manager_delegate.h b/content/public/browser/devtools_manager_delegate.h
+index 52dae05..056d74f 100644
+--- a/content/public/browser/devtools_manager_delegate.h
++++ b/content/public/browser/devtools_manager_delegate.h
+@@ -242,6 +242,17 @@ class CONTENT_EXPORT DevToolsManagerDelegate {
+       const std::string& slot,
+       base::OnceCallback<void(BrowserContext*)> callback);
+ 
++  // Deletes the profile of a slot. Runs `callback` when its cookies and storage
++  // are gone, with an error or an empty string.
++  virtual void DeletePopcanSlot(const std::string& slot,
++                                base::OnceCallback<void(std::string)> callback);
++
++  // Clears the cookies and the storage of a slot, or the storage of one host and
++  // its subdomains. Runs `callback` as above.
++  virtual void ClearPopcanSlot(const std::string& slot,
++                               const std::string& site,
++                               base::OnceCallback<void(std::string)> callback);
++
+   virtual ~DevToolsManagerDelegate();
+ };
+ 

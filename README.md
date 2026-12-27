@@ -14,6 +14,7 @@ This repository's scripts, patches, and Go verification tooling are open-source 
 - **Per-window persistent disk profile & DevTools display metadata**: maps `app.popcan.browser.SLOT` extras to isolated `popcan_slot_<slot>` profiles sharing Browser/GPU processes, uses `popcan_slot_display_0` for everything that names none, and exports `displayId` and `slot` in DevTools target descriptions.
 - **The class of an ordinary phone**: pages and the browser itself see at most 4 GB of memory and pages see 8 cores, whatever the server has; the browser starts threads for at most 4.
 - **A request with the cookies of a slot, without a page**: `POST /json/popcan/fetch` on the DevTools socket sends one https request to allowed hosts from an existing `popcan_slot_<slot>` profile. The manifest says so with `app.popcan.browser.FETCH`.
+- **Deleting a slot while Chromium runs**: `POST /json/popcan/delete` on the same socket deletes a `popcan_slot_<slot>` profile that no window uses, and answers when its cookies and storage are gone; `POST /json/popcan/clear` empties one, or what one site stored in it. The manifest says so with `app.popcan.browser.DELETE`.
 - **System CA trust across clone users**: includes certificates staged in `/dev/.popcan-ca-user` (`system:` keystore aliases) alongside `user:` roots.
 
 ## Releases
