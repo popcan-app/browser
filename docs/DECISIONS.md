@@ -185,3 +185,15 @@ In: `url`, `slot` and `allowHosts` (required), `method`, `headers`, `body` (base
 The checks of a request and of a redirect are plain functions with unit tests.
 
 Client hints a site asks for with `Accept-CH` are not sent.
+
+## 25. The shared profile stands in for the last used one (2026-12-27)
+
+Amends Decision 5. One set of sign-ins now serves the whole phone, in the profile `popcan_slot_display_0`, and separate profiles are opened by name. A window, a Custom Tab or a background task that named no profile got the one used last, so after an agent's window a person could sign in inside a separate session and lose it.
+
+`patches/04-devtools-display-and-multiprofile.patch` answers the question for the last used profile with the shared one, always. That one function decides for windows, Custom Tabs and their preloaded pages, widgets, downloads, DevTools and the profile Chromium starts with, so no separate session is loaded at a start, and `Default` is not used any more. Changing each of the dozens of callers instead would have to be repeated with every version.
+
+- **Links of apps.** A link that names no profile and reaches the window of a separate one opens in a new window of the shared one.
+- **What belongs to a window stays in its profile.** A tab or popup that moves to a window of its own takes the profile along, in the extra and in the identifier `popcan-owner/<slot>` that `device` reads. Settings opened from a window are those of its profile, or a person who clears the data of a separate session would clear the shared one. A window that Android makes anew keeps its profile.
+- **A profile that cannot be opened,** because it was deleted, closes the window. It got the last used profile before.
+- **Chromium's menu.** Chromium 160 can add a profile there but opens no window in it, so there is no choice of a person to respect yet. When a version opens one, its window has to name the profile.
+- **Left as it is.** "New window" in the menu of a separate session opens a shared window, because nobody named a profile. The page of downloads and the settings inside a tab (large screens) show the shared profile in every window.
