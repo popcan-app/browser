@@ -212,3 +212,7 @@ In: `{"slot": "<name>"}`. Out, with HTTP 200: `{"ok": true}`, or `{"ok": false, 
 A caller that hangs up does not stop the deletion. The check of the name has a unit test.
 
 `POST /json/popcan/clear` with `{"slot", "site"?}` empties a profile instead, also the shared one and also with its windows open. Without `site` everything goes. With it, a host name without a port, what pages of the host and its subdomains stored goes on every port; the cookies of one site stay with the caller, because DevTools can already delete them. DevTools clears storage only by exact origin and knows no list of them, so `device` had to guess the hosts and missed some. Errors: `bad_request`, `no_slot`. The same meta-data stands for both.
+
+## 27. Java asserts are off (2026-12-27)
+
+Chromium turns them on in every build that is not official, and ours is not (`is_official_build = false`), also with `dcheck_always_on = false`. On a phone one of them ended the whole browser with every session. `enable_java_asserts = false` is part of the recipe now, and the recipe test asks for it.

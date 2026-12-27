@@ -39,6 +39,7 @@ is_debug = false
 is_component_build = false
 is_official_build = false
 dcheck_always_on = false
+enable_java_asserts = false
 symbol_level = 0
 blink_symbol_level = 0
 v8_symbol_level = 0
@@ -74,6 +75,11 @@ EOF
 	bad := strings.Replace(string(args), "enable_dav1d_decoder = true", "enable_dav1d_decoder = false", 1)
 	if err := ValidateArgsGN([]byte(bad)); err == nil {
 		t.Fatal("expected ValidateArgsGN to reject disabled dav1d decoder")
+	}
+
+	asserts := strings.Replace(string(args), "enable_java_asserts = false\n", "", 1)
+	if err := ValidateArgsGN([]byte(asserts)); err == nil {
+		t.Fatal("expected ValidateArgsGN to require enable_java_asserts = false")
 	}
 
 	noPseudo := strings.Replace(string(args), "enable_pseudolocales = false\n", "", 1)

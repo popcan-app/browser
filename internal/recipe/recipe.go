@@ -86,6 +86,7 @@ var requiredArgsGN = [][2]string{
 	{"is_debug", "false"},
 	{"is_component_build", "false"},
 	{"dcheck_always_on", "false"},
+	{"enable_java_asserts", "false"},
 	{"symbol_level", "0"},
 	{"blink_symbol_level", "0"},
 	{"v8_symbol_level", "0"},
