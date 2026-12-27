@@ -1,8 +1,492 @@
+diff --git a/android_webview/browser/aw_contents.cc b/android_webview/browser/aw_contents.cc
+index 317e207..84993cf 100644
+--- a/android_webview/browser/aw_contents.cc
++++ b/android_webview/browser/aw_contents.cc
+@@ -1329,6 +1329,17 @@ jni_zero::JniUniquePtr<AwContents> AwContents::ReleasePopupAwContents(
+   return jni_zero::MakeUnique(std::move(pending_contents_));
+ }
+ 
++int64_t AwContents::GetPopcanDisplayId() {
++  DCHECK_CURRENTLY_ON(BrowserThread::UI);
++  if (web_contents_->IsBeingCaptured()) {
++    return viz::kPopcanCapture;
++  }
++  JNIEnv* env = AttachCurrentThread();
++  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
++  return obj ? Java_AwContents_getPopcanDisplayId(env, obj)
++             : viz::kPopcanUnknownDisplay;
++}
++
+ gfx::Point AwContents::GetLocationOnScreen() {
+   DCHECK_CURRENTLY_ON(BrowserThread::UI);
+   JNIEnv* env = AttachCurrentThread();
+diff --git a/android_webview/browser/aw_contents.h b/android_webview/browser/aw_contents.h
+index be6d961..aa97995 100644
+--- a/android_webview/browser/aw_contents.h
++++ b/android_webview/browser/aw_contents.h
+@@ -327,6 +327,7 @@ class AwContents : public FindHelper::Listener,
+       bool view_tree_force_dark_state) override;
+   void SetPreferredFrameInterval(
+       base::TimeDelta preferred_frame_interval) override;
++  int64_t GetPopcanDisplayId() override;
+ 
+   // |new_value| is in physical pixel scale.
+   void ScrollContainerViewTo(const gfx::Point& new_value) override;
+diff --git a/android_webview/browser/gfx/begin_frame_source_webview.cc b/android_webview/browser/gfx/begin_frame_source_webview.cc
+index f615548..481ccbb 100644
+--- a/android_webview/browser/gfx/begin_frame_source_webview.cc
++++ b/android_webview/browser/gfx/begin_frame_source_webview.cc
+@@ -68,6 +68,11 @@ void BeginFrameSourceWebView::SetParentSource(BeginFrameSourceWebView* parent) {
+   ObserveBeginFrameSource(parent);
+ }
+ 
++void BeginFrameSourceWebView::SetDisplayIdCallback(
++    base::RepeatingCallback<int64_t()> callback) {
++  display_id_callback_ = std::move(callback);
++}
++
+ void BeginFrameSourceWebView::ObserveBeginFrameSource(
+     viz::BeginFrameSource* begin_frame_source) {
+   if (observed_begin_frame_source_ == begin_frame_source)
+@@ -101,8 +106,21 @@ void BeginFrameSourceWebView::OnNeedsBeginFrames(bool needs_begin_frames) {
+ 
+ void BeginFrameSourceWebView::SendBeginFrame(const viz::BeginFrameArgs& args) {
+   DCHECK(!inside_begin_frame_);
++  viz::BeginFrameArgs view_args = args;
++  if (display_id_callback_) {
++    view_args.animate_only =
++        !RootBeginFrameSourceWebView::GetInstance()->IsPopcanDisplayActive(
++            display_id_callback_.Run());
++    if (view_args.animate_only) {
++      if (!last_idle_frame_time_.is_null() &&
++          args.frame_time - last_idle_frame_time_ < base::Milliseconds(248)) {
++        return;
++      }
++      last_idle_frame_time_ = args.frame_time;
++    }
++  }
+   base::AutoReset<bool> inside_bf(&inside_begin_frame_, true);
+-  OnBeginFrame(args);
++  OnBeginFrame(view_args);
+   AfterBeginFrame();
+ }
+ 
+@@ -130,6 +148,8 @@ RootBeginFrameSourceWebView::RootBeginFrameSourceWebView()
+                           /*requires_align_with_java=*/true),
+       j_object_(Java_RootBeginFrameSourceWebView_Constructor(
+           jni_zero::AttachCurrentThread())) {
++  begin_frame_source_.SetVSyncDisplayID(viz::kPopcanAnyDisplay,
++                                        /*force_update=*/false);
+   begin_frame_source_.UpdateRefreshRate(
+       Java_RootBeginFrameSourceWebView_getRefreshRate(
+           jni_zero::AttachCurrentThread(), j_object_));
+diff --git a/android_webview/browser/gfx/begin_frame_source_webview.h b/android_webview/browser/gfx/begin_frame_source_webview.h
+index 3569f3d..ea714f1 100644
+--- a/android_webview/browser/gfx/begin_frame_source_webview.h
++++ b/android_webview/browser/gfx/begin_frame_source_webview.h
+@@ -32,6 +32,7 @@ class BeginFrameSourceWebView : public viz::ExternalBeginFrameSource {
+ 
+   // Sets parent of this BeginFrameSource
+   void SetParentSource(BeginFrameSourceWebView* parent);
++  void SetDisplayIdCallback(base::RepeatingCallback<int64_t()> callback);
+   bool inside_begin_frame() { return inside_begin_frame_; }
+ 
+   // Schedules BeginFrame completion callback on root begin frame source.
+@@ -66,6 +67,8 @@ class BeginFrameSourceWebView : public viz::ExternalBeginFrameSource {
+   raw_ptr<viz::BeginFrameSource> observed_begin_frame_source_ = nullptr;
+   raw_ptr<BeginFrameSourceWebView> parent_ = nullptr;
+   std::unique_ptr<BeginFrameObserver> parent_observer_;
++  base::RepeatingCallback<int64_t()> display_id_callback_;
++  base::TimeTicks last_idle_frame_time_;
+   bool inside_begin_frame_ = false;
+ };
+ 
+@@ -84,6 +87,10 @@ class RootBeginFrameSourceWebView : public BeginFrameSourceWebView {
+   static RootBeginFrameSourceWebView* GetInstance();
+ 
+   void OnUpdateRefreshRate(float refresh_rate);
++  bool IsPopcanDisplayActive(int64_t display_id) const {
++    return begin_frame_source_.IsPopcanDisplayActive(display_id);
++  }
++  void EmitNextVSync() { begin_frame_source_.EmitNextVSync(); }
+ 
+   // As this is implementation of root BeginFrameSourceWebView this is actual
+   // implementation of scheduling callbacks.
+diff --git a/android_webview/browser/gfx/browser_view_renderer.cc b/android_webview/browser/gfx/browser_view_renderer.cc
+index d5c26f1..6a43cbf 100644
+--- a/android_webview/browser/gfx/browser_view_renderer.cc
++++ b/android_webview/browser/gfx/browser_view_renderer.cc
+@@ -102,6 +102,8 @@ BrowserViewRenderer::BrowserViewRenderer(
+       clear_view_(false),
+       offscreen_pre_raster_(false) {
+   begin_frame_source_ = std::make_unique<BeginFrameSourceWebView>();
++  begin_frame_source_->SetDisplayIdCallback(base::BindRepeating(
++      &BrowserViewRenderer::GetPopcanDisplayId, base::Unretained(this)));
+   root_frame_sink_proxy_ = std::make_unique<RootFrameSinkProxy>(
+       ui_task_runner_, this, begin_frame_source_.get());
+   UpdateBeginFrameSource();
+@@ -160,6 +162,11 @@ void BrowserViewRenderer::RegisterWithWebContents(
+       std::make_unique<BrowserViewRendererUserData>(this));
+ }
+ 
++int64_t BrowserViewRenderer::GetPopcanDisplayId() const {
++  return copy_requests_.empty() ? client_->GetPopcanDisplayId()
++                                : viz::kPopcanCapture;
++}
++
+ void BrowserViewRenderer::TrimMemory() {
+   DCHECK(ui_task_runner_->BelongsToCurrentThread());
+   TRACE_EVENT0("android_webview", "BrowserViewRenderer::TrimMemory");
+@@ -898,6 +905,7 @@ void BrowserViewRenderer::CopyOutput(
+   if (compositor != compositor_ || !hardware_enabled_)
+     return;
+   copy_requests_.emplace_back(std::move(copy_request));
++  RootBeginFrameSourceWebView::GetInstance()->EmitNextVSync();
+   PostInvalidate(compositor_);
+ }
+ 
+diff --git a/android_webview/browser/gfx/browser_view_renderer.h b/android_webview/browser/gfx/browser_view_renderer.h
+index 154aa9f..d2ccda8 100644
+--- a/android_webview/browser/gfx/browser_view_renderer.h
++++ b/android_webview/browser/gfx/browser_view_renderer.h
+@@ -238,6 +238,7 @@ class BrowserViewRenderer : public content::SynchronousCompositorClient,
+   // For debug tracing or logging. Return the string representation of this
+   // view renderer's state.
+   std::string ToString() const;
++  int64_t GetPopcanDisplayId() const;
+ 
+   void SetBrowserIOThreadId(base::PlatformThreadId thread_id);
+ 
+diff --git a/android_webview/browser/gfx/browser_view_renderer_client.h b/android_webview/browser/gfx/browser_view_renderer_client.h
+index 3ea8b0e..f6d42b3 100644
+--- a/android_webview/browser/gfx/browser_view_renderer_client.h
++++ b/android_webview/browser/gfx/browser_view_renderer_client.h
+@@ -7,6 +7,7 @@
+ 
+ #include "base/android/scoped_java_ref.h"
+ #include "base/time/time.h"
++#include "components/viz/common/frame_sinks/popcan_display_activity.h"
+ #include "ui/gfx/geometry/point.h"
+ #include "ui/gfx/geometry/size_f.h"
+ #include "ui/gfx/geometry/vector2d_f.h"
+@@ -61,6 +62,11 @@ class BrowserViewRendererClient {
+   virtual void SetPreferredFrameInterval(
+       base::TimeDelta preferred_frame_interval) = 0;
+ 
++  // The display the view is on, or one of the kPopcan values.
++  virtual int64_t GetPopcanDisplayId() {
++    return viz::kPopcanUnknownDisplay;
++  }
++
+  protected:
+   virtual ~BrowserViewRendererClient() {}
+ };
+diff --git a/android_webview/browser/gfx/root_frame_sink_proxy.cc b/android_webview/browser/gfx/root_frame_sink_proxy.cc
+index d1cb01d..37fdbc5 100644
+--- a/android_webview/browser/gfx/root_frame_sink_proxy.cc
++++ b/android_webview/browser/gfx/root_frame_sink_proxy.cc
+@@ -61,6 +61,7 @@ RootFrameSinkProxy::RootFrameSinkProxy(
+           VizCompositorThreadRunnerWebView::GetInstance()->task_runner()),
+       client_(client),
+       begin_frame_source_(begin_frame_source) {
++  wants_animate_only_begin_frames_ = true;
+   DETACH_FROM_THREAD(viz_thread_checker_);
+   viz_task_runner_->PostTask(
+       FROM_HERE, base::BindOnce(&RootFrameSinkProxy::InitializeOnViz,
+diff --git a/android_webview/java/src/org/chromium/android_webview/AwContents.java b/android_webview/java/src/org/chromium/android_webview/AwContents.java
+index 5c1e72c..49c5bf5 100644
+--- a/android_webview/java/src/org/chromium/android_webview/AwContents.java
++++ b/android_webview/java/src/org/chromium/android_webview/AwContents.java
+@@ -31,6 +31,7 @@ import android.text.TextUtils;
+ import android.util.Base64;
+ import android.util.DisplayMetrics;
+ import android.util.SparseArray;
++import android.view.Display;
+ import android.view.DragAndDropPermissions;
+ import android.view.DragEvent;
+ import android.view.KeyEvent;
+@@ -4704,6 +4705,12 @@ public class AwContents implements SmartClipProvider {
+         return result;
+     }
+ 
++    @CalledByNative
++    private int getPopcanDisplayId() {
++        Display display = mContainerView.getDisplay();
++        return display == null ? -1 : display.getDisplayId();
++    }
++
+     @CalledByNative
+     private void onWebLayoutPageScaleFactorChanged(float webLayoutPageScaleFactor) {
+         // This change notification comes from the renderer thread, not from the cc/ impl thread.
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorView.java b/chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorView.java
+index 2461e5d..e8c5adb 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorView.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/compositor/CompositorView.java
+@@ -106,6 +106,7 @@ public class CompositorView extends FrameLayout
+ 
+     // Lazily populated as it is needed.
+     private WindowAndroid mWindowAndroid;
++    private final Runnable mWatchDisplay = this::watchDisplay;
+     private TabContentManager mTabContentManager;
+ 
+     private @Nullable View mRootView;
+@@ -770,9 +771,25 @@ public class CompositorView extends FrameLayout
+         CompositorViewJni.get().evictCachedBackBuffer(assumeNonNull(mNativeCompositorView));
+     }
+ 
++    // Android tells an app of a move to another display of the same size through hidden methods
++    // only, and the layout that follows may still see the old one.
++    private void watchDisplay() {
++        removeCallbacks(mWatchDisplay);
++        if (getWindowVisibility() != View.VISIBLE) return;
++        if (mWindowAndroid != null) mWindowAndroid.updateDisplayForView(this);
++        postDelayed(mWatchDisplay, 500);
++    }
++
++    @Override
++    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
++        super.onLayout(changed, left, top, right, bottom);
++        watchDisplay();
++    }
++
+     @Override
+     public void onWindowVisibilityChanged(int visibility) {
+         super.onWindowVisibilityChanged(visibility);
++        watchDisplay();
+         onWindowVisibilityChangedInternal(visibility);
+     }
+ 
+diff --git a/components/viz/common/BUILD.gn b/components/viz/common/BUILD.gn
+index cf97a6d..8545172 100644
+--- a/components/viz/common/BUILD.gn
++++ b/components/viz/common/BUILD.gn
+@@ -54,6 +54,8 @@ viz_component("common") {
+     "frame_sinks/copy_output_util.h",
+     "frame_sinks/delay_based_time_source.cc",
+     "frame_sinks/delay_based_time_source.h",
++    "frame_sinks/popcan_display_activity.cc",
++    "frame_sinks/popcan_display_activity.h",
+     "frame_timing_details.cc",
+     "frame_timing_details.h",
+     "frame_timing_details_map.h",
+@@ -258,6 +260,7 @@ viz_source_set("unit_tests") {
+     "frame_sinks/begin_frame_source_unittest.cc",
+     "frame_sinks/copy_output_util_unittest.cc",
+     "frame_sinks/delay_based_time_source_unittest.cc",
++    "frame_sinks/popcan_display_activity_unittest.cc",
+     "gpu/context_cache_controller_unittest.cc",
+     "hit_test/hit_test_query_unittest.cc",
+     "quads/compositor_frame_metadata_unittest.cc",
+diff --git a/components/viz/common/frame_sinks/begin_frame_source.h b/components/viz/common/frame_sinks/begin_frame_source.h
+index 7de88a8..6eb1bf4 100644
+--- a/components/viz/common/frame_sinks/begin_frame_source.h
++++ b/components/viz/common/frame_sinks/begin_frame_source.h
+@@ -482,7 +482,7 @@ class VIZ_COMMON_EXPORT ExternalBeginFrameSource : public BeginFrameSource {
+   virtual base::flat_set<base::TimeDelta> GetSupportedFrameIntervals(
+       base::TimeDelta interval);
+ 
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
+   // Update the display ID for the source. This can change, e.g, as a window
+   // moves across displays.
+   virtual void SetVSyncDisplayID(int64_t display_id, bool force_update) {}
+diff --git a/components/viz/common/frame_sinks/popcan_display_activity.cc b/components/viz/common/frame_sinks/popcan_display_activity.cc
+new file mode 100644
+index 0000000..febfd4d
+--- /dev/null
++++ b/components/viz/common/frame_sinks/popcan_display_activity.cc
+@@ -0,0 +1,62 @@
++#include "components/viz/common/frame_sinks/popcan_display_activity.h"
++
++#include <utility>
++#include <vector>
++
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++
++namespace viz {
++
++int ParsePopcanFrameRate(std::string_view value) {
++  int rate = 0;
++  return base::StringToInt(value, &rate) && rate >= 0 && rate <= 120 ? rate
++                                                                     : 15;
++}
++
++PopcanDisplayActivity::PopcanDisplayActivity() = default;
++PopcanDisplayActivity::PopcanDisplayActivity(const PopcanDisplayActivity&) =
++    default;
++PopcanDisplayActivity& PopcanDisplayActivity::operator=(
++    const PopcanDisplayActivity&) = default;
++PopcanDisplayActivity::~PopcanDisplayActivity() = default;
++
++// static
++PopcanDisplayActivity PopcanDisplayActivity::FromList(std::string_view list) {
++  PopcanDisplayActivity activity;
++  if (list == "-") {
++    activity.everything_ = false;
++    return activity;
++  }
++  std::vector<int64_t> ids;
++  for (std::string_view part : base::SplitStringPiece(
++           list, ",", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL)) {
++    int64_t id = 0;
++    if (!base::StringToInt64(part, &id) || id < 0) {
++      return activity;
++    }
++    ids.push_back(id);
++  }
++  activity.everything_ = ids.empty();
++  activity.displays_ = base::flat_set<int64_t>(std::move(ids));
++  return activity;
++}
++
++// static
++PopcanDisplayActivity PopcanDisplayActivity::FromIdle(bool idle) {
++  PopcanDisplayActivity activity;
++  activity.everything_ = !idle;
++  return activity;
++}
++
++bool PopcanDisplayActivity::IsActive(int64_t display_id) const {
++  if (everything_) {
++    return true;
++  }
++  if (display_id == kPopcanAnyDisplay) {
++    return !displays_.empty();
++  }
++  return display_id < 0 || displays_.contains(display_id);
++}
++
++}  // namespace viz
+diff --git a/components/viz/common/frame_sinks/popcan_display_activity.h b/components/viz/common/frame_sinks/popcan_display_activity.h
+new file mode 100644
+index 0000000..4ce2184
+--- /dev/null
++++ b/components/viz/common/frame_sinks/popcan_display_activity.h
+@@ -0,0 +1,42 @@
++#ifndef COMPONENTS_VIZ_COMMON_FRAME_SINKS_POPCAN_DISPLAY_ACTIVITY_H_
++#define COMPONENTS_VIZ_COMMON_FRAME_SINKS_POPCAN_DISPLAY_ACTIVITY_H_
++
++#include <stdint.h>
++
++#include <string_view>
++
++#include "base/containers/flat_set.h"
++#include "components/viz/common/viz_common_export.h"
++
++namespace viz {
++
++inline constexpr int64_t kPopcanUnknownDisplay = -1;
++inline constexpr int64_t kPopcanCapture = -2;
++inline constexpr int64_t kPopcanAnyDisplay = -3;
++
++// Frames per second of a page that is watched, 0 for no limit.
++VIZ_COMMON_EXPORT int ParsePopcanFrameRate(std::string_view value);
++
++// The displays that are watched or boosted.
++class VIZ_COMMON_EXPORT PopcanDisplayActivity {
++ public:
++  PopcanDisplayActivity();
++  PopcanDisplayActivity(const PopcanDisplayActivity&);
++  PopcanDisplayActivity& operator=(const PopcanDisplayActivity&);
++  ~PopcanDisplayActivity();
++
++  // "0,71", "-" for none, "*" for all. A list that can't be read means all, so
++  // that nobody ever looks at a frozen page.
++  static PopcanDisplayActivity FromList(std::string_view list);
++  static PopcanDisplayActivity FromIdle(bool idle);
++
++  bool IsActive(int64_t display_id) const;
++
++ private:
++  bool everything_ = true;
++  base::flat_set<int64_t> displays_;
++};
++
++}  // namespace viz
++
++#endif  // COMPONENTS_VIZ_COMMON_FRAME_SINKS_POPCAN_DISPLAY_ACTIVITY_H_
+diff --git a/components/viz/common/frame_sinks/popcan_display_activity_unittest.cc b/components/viz/common/frame_sinks/popcan_display_activity_unittest.cc
+new file mode 100644
+index 0000000..6809ec2
+--- /dev/null
++++ b/components/viz/common/frame_sinks/popcan_display_activity_unittest.cc
+@@ -0,0 +1,55 @@
++#include "components/viz/common/frame_sinks/popcan_display_activity.h"
++
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace viz {
++namespace {
++
++TEST(PopcanDisplayActivityTest, FrameRate) {
++  EXPECT_EQ(0, ParsePopcanFrameRate("0"));
++  EXPECT_EQ(30, ParsePopcanFrameRate("30"));
++  EXPECT_EQ(120, ParsePopcanFrameRate("120"));
++  for (const char* value : {"", "121", "-1", "x", "30 "}) {
++    EXPECT_EQ(15, ParsePopcanFrameRate(value)) << value;
++  }
++}
++
++TEST(PopcanDisplayActivityTest, List) {
++  auto activity = PopcanDisplayActivity::FromList("0,71");
++  EXPECT_TRUE(activity.IsActive(0));
++  EXPECT_TRUE(activity.IsActive(71));
++  EXPECT_FALSE(activity.IsActive(7));
++  EXPECT_FALSE(activity.IsActive(1));
++  EXPECT_TRUE(activity.IsActive(kPopcanAnyDisplay));
++}
++
++TEST(PopcanDisplayActivityTest, None) {
++  for (const auto& activity : {PopcanDisplayActivity::FromList("-"),
++                               PopcanDisplayActivity::FromIdle(true)}) {
++    EXPECT_FALSE(activity.IsActive(0));
++    EXPECT_FALSE(activity.IsActive(71));
++    EXPECT_FALSE(activity.IsActive(kPopcanAnyDisplay));
++    EXPECT_TRUE(activity.IsActive(kPopcanUnknownDisplay));
++    EXPECT_TRUE(activity.IsActive(kPopcanCapture));
++  }
++}
++
++TEST(PopcanDisplayActivityTest, Everything) {
++  for (const auto& activity :
++       {PopcanDisplayActivity(), PopcanDisplayActivity::FromIdle(false),
++        PopcanDisplayActivity::FromList("*")}) {
++    EXPECT_TRUE(activity.IsActive(0));
++    EXPECT_TRUE(activity.IsActive(5000));
++    EXPECT_TRUE(activity.IsActive(kPopcanAnyDisplay));
++  }
++}
++
++TEST(PopcanDisplayActivityTest, UnreadableListKeepsEverythingActive) {
++  for (const char* list : {"", ",", "0,", "0, 71", "0,x", "-1", "0,-", "--",
++                           "0,*", "99999999999999999999"}) {
++    EXPECT_TRUE(PopcanDisplayActivity::FromList(list).IsActive(3)) << list;
++  }
++}
++
++}  // namespace
++}  // namespace viz
+diff --git a/components/viz/service/frame_sinks/compositor_frame_sink_support.cc b/components/viz/service/frame_sinks/compositor_frame_sink_support.cc
+index 4cb47bd..d041ec0 100644
+--- a/components/viz/service/frame_sinks/compositor_frame_sink_support.cc
++++ b/components/viz/service/frame_sinks/compositor_frame_sink_support.cc
+@@ -1547,8 +1547,10 @@ bool CompositorFrameSinkSupport::ShouldSendBeginFrame(
+     // Throttle clients that have submitted too many undrawn frames, unless the
+     // active frame requests that it doesn't.
+     uint64_t num_undrawn_frames = active_frame_index - last_drawn_frame_index_;
++    // Frames of a display nobody watches are rare already.
+     should_throttle_undrawn_frames =
+         can_throttle_if_unresponsive_or_excessive &&
++        vsync_interval < base::Milliseconds(250) &&
+         num_undrawn_frames > kUndrawnFrameLimit &&
+         surface->GetActiveFrameMetadata().may_throttle_if_undrawn_frames;
+   }
 diff --git a/components/viz/service/frame_sinks/external_begin_frame_source_android.cc b/components/viz/service/frame_sinks/external_begin_frame_source_android.cc
-index e06fe10..cd84337 100644
+index e06fe10..8a15c76 100644
 --- a/components/viz/service/frame_sinks/external_begin_frame_source_android.cc
 +++ b/components/viz/service/frame_sinks/external_begin_frame_source_android.cc
-@@ -4,6 +4,7 @@
+@@ -4,10 +4,13 @@
  
  #include "components/viz/service/frame_sinks/external_begin_frame_source_android.h"
  
@@ -10,86 +494,486 @@ index e06fe10..cd84337 100644
  #include <sys/types.h>
  
  #include <algorithm>
-@@ -18,6 +19,7 @@
- #include "base/memory/raw_ptr.h"
- #include "base/metrics/histogram_macros.h"
- #include "base/rand_util.h"
-+#include "base/strings/string_number_conversions.h"
- #include "base/time/time.h"
- #include "base/trace_event/trace_event.h"
- #include "base/trace_event/typed_macros.h"
-@@ -644,14 +646,53 @@ void ExternalBeginFrameSourceAndroid::OnVSyncImpl(
++#include <atomic>
+ #include <optional>
++#include <string>
+ #include <utility>
+ #include <vector>
+ 
+@@ -636,6 +639,67 @@ void ExternalBeginFrameSourceAndroid::OnVSync(JNIEnv* env,
+               /*deadline_derived_interval=*/std::nullopt);
+ }
+ 
++namespace {
++
++constexpr base::TimeDelta kPopcanIdleInterval = base::Milliseconds(250);
++
++struct PopcanActiveProperty {
++  uint32_t serial = 0;
++  std::string value;
++};
++
++const prop_info* FindPopcanActiveProperty(bool look_up) {
++  static std::atomic<const prop_info*> found{nullptr};
++  const prop_info* info = found.load(std::memory_order_relaxed);
++  if (!info && look_up) {
++    info = __system_property_find("debug.popcan.hwc.active");
++    found.store(info, std::memory_order_relaxed);
++  }
++  return info;
++}
++
++std::string GetPopcanProperty(const char* name) {
++  char value[PROP_VALUE_MAX] = {};
++  __system_property_get(name, value);
++  return value;
++}
++
++}  // namespace
++
++void ExternalBeginFrameSourceAndroid::SetVSyncDisplayID(int64_t display_id,
++                                                        bool force_update) {
++  popcan_display_id_ = display_id;
++}
++
++void ExternalBeginFrameSourceAndroid::ReadPopcanProperties(
++    base::TimeTicks now) {
++  const bool poll = last_property_poll_.is_null() ||
++                    now - last_property_poll_ >= kPopcanIdleInterval;
++  PopcanActiveProperty active;
++  if (const prop_info* info = FindPopcanActiveProperty(poll)) {
++    __system_property_read_callback(
++        info,
++        [](void* cookie, const char*, const char* value, uint32_t serial) {
++          auto* property = static_cast<PopcanActiveProperty*>(cookie);
++          property->serial = serial;
++          property->value = value;
++        },
++        &active);
++  }
++  if (!poll && active.serial == popcan_active_serial_) {
++    return;
++  }
++  last_property_poll_ = now;
++  popcan_active_serial_ = active.serial;
++  popcan_activity_ =
++      active.value.empty()
++          ? PopcanDisplayActivity::FromIdle(
++                GetPopcanProperty("debug.popcan.hwc.idle") == "1")
++          : PopcanDisplayActivity::FromList(active.value);
++  popcan_fps_cap_ =
++      ParsePopcanFrameRate(GetPopcanProperty("debug.popcan.browser.fps"));
++}
++
+ void ExternalBeginFrameSourceAndroid::OnVSyncImpl(
+     int64_t time_nanos,
+     base::TimeDelta vsync_period,
+@@ -644,6 +708,24 @@ void ExternalBeginFrameSourceAndroid::OnVSyncImpl(
    DCHECK_EQ(base::TimeTicks::GetClock(),
              base::TimeTicks::Clock::LINUX_CLOCK_MONOTONIC);
    base::TimeTicks frame_time = ToTimeTicks(time_nanos);
--  // TODO(crbug.com/40829076): If `possible_deadlines` is present, should
--  // really pick a deadline from `possible_deadlines`. However some code
--  // still assume the deadline is a multiple of interval from frame time.
--  base::TimeTicks deadline = frame_time + vsync_period;
-+  if (last_prop_check_time_.is_null() ||
-+      (frame_time - last_prop_check_time_) >= base::Milliseconds(250)) {
-+    last_prop_check_time_ = frame_time;
-+    char buf[PROP_VALUE_MAX] = {};
-+    int hwc_len = __system_property_get("debug.popcan.hwc.idle", buf);
-+    bool idle = hwc_len > 0 && buf[0] == '1';
-+    if (!idle) {
-+      int browser_idle_len =
-+          __system_property_get("debug.popcan.browser.idle", buf);
-+      idle = browser_idle_len > 0 && buf[0] == '1';
-+    }
-+    cached_idle_ = idle;
-+    int fps_cap = 15;
-+    if (__system_property_get("debug.popcan.browser.fps", buf) > 0) {
-+      int parsed = 0;
-+      if (base::StringToInt(buf, &parsed) && parsed >= 0 && parsed <= 120) {
-+        fps_cap = parsed;
-+      }
-+    }
-+    cached_fps_cap_ = fps_cap;
-+  }
-+
++  ReadPopcanProperties(frame_time);
++  const bool idle = !popcan_activity_.IsActive(popcan_display_id_);
 +  base::TimeDelta min_interval;
-+  if (cached_idle_) {
-+    min_interval = base::Milliseconds(250);
-+  } else if (cached_fps_cap_ > 0) {
-+    min_interval = base::Seconds(1) / cached_fps_cap_;
++  if (idle) {
++    min_interval = kPopcanIdleInterval;
++  } else if (popcan_fps_cap_ > 0 && popcan_display_id_ != kPopcanCapture) {
++    min_interval = base::Seconds(1) / popcan_fps_cap_;
 +  }
-+  const bool waking_up = was_idle_ && !cached_idle_;
-+  if (!waking_up && !min_interval.is_zero() &&
-+      !last_emitted_frame_time_.is_null() &&
-+      (frame_time - last_emitted_frame_time_) <
-+          (min_interval - base::Milliseconds(2))) {
++  const bool waking_up = was_idle_ && !idle;
++  if (!waking_up && !last_emitted_frame_time_.is_null() &&
++      frame_time - last_emitted_frame_time_ <
++          min_interval - base::Milliseconds(2)) {
 +    return;
 +  }
 +  last_emitted_frame_time_ = frame_time;
-+  was_idle_ = cached_idle_;
++  was_idle_ = idle;
++  vsync_period = std::max(vsync_period, min_interval);
 +
-+  const base::TimeDelta effective_period =
-+      !min_interval.is_zero() ? std::max(vsync_period, min_interval)
-+                              : vsync_period;
-+  base::TimeTicks deadline = frame_time + effective_period;
- 
+   // TODO(crbug.com/40829076): If `possible_deadlines` is present, should
+   // really pick a deadline from `possible_deadlines`. However some code
+   // still assume the deadline is a multiple of interval from frame time.
+@@ -652,6 +734,7 @@ void ExternalBeginFrameSourceAndroid::OnVSyncImpl(
    auto begin_frame_args = begin_frame_args_generator_.GenerateBeginFrameArgs(
--      source_id(), frame_time, deadline, vsync_period,
-+      source_id(), frame_time, deadline, effective_period,
+       source_id(), frame_time, deadline, vsync_period,
        GetMinimumFrameInterval());
-+  begin_frame_args.animate_only = cached_idle_;
++  begin_frame_args.animate_only = idle;
    begin_frame_args.deadline_derived_interval = deadline_derived_interval;
    if (features::IsAndroidFrameDeadlineEnabled()) {
      begin_frame_args.possible_deadlines = std::move(possible_deadlines);
 diff --git a/components/viz/service/frame_sinks/external_begin_frame_source_android.h b/components/viz/service/frame_sinks/external_begin_frame_source_android.h
-index 20bf833..ec3e3e0 100644
+index 20bf833..4205912 100644
 --- a/components/viz/service/frame_sinks/external_begin_frame_source_android.h
 +++ b/components/viz/service/frame_sinks/external_begin_frame_source_android.h
-@@ -173,6 +173,11 @@ class VIZ_SERVICE_EXPORT ExternalBeginFrameSourceAndroid
+@@ -14,6 +14,7 @@
+ #include "base/time/time.h"
+ #include "components/viz/common/frame_sinks/begin_frame_args.h"
+ #include "components/viz/common/frame_sinks/begin_frame_source.h"
++#include "components/viz/common/frame_sinks/popcan_display_activity.h"
+ #include "components/viz/service/viz_service_export.h"
+ 
+ namespace viz {
+@@ -153,6 +154,12 @@ class VIZ_SERVICE_EXPORT ExternalBeginFrameSourceAndroid
+ 
+   ~ExternalBeginFrameSourceAndroid() override;
+ 
++  bool IsPopcanDisplayActive(int64_t display_id) const {
++    return popcan_activity_.IsActive(display_id);
++  }
++  void EmitNextVSync() { last_emitted_frame_time_ = base::TimeTicks(); }
++  void SetVSyncDisplayID(int64_t display_id, bool force_update) override;
++
+   void OnVSync(JNIEnv* env, int64_t time_micros, int64_t period_micros);
+   void UpdateRefreshRate(float refresh_rate) override;
+   void SetSupportedRefreshRates(
+@@ -173,6 +180,16 @@ class VIZ_SERVICE_EXPORT ExternalBeginFrameSourceAndroid
    std::unique_ptr<AChoreographerImpl> achoreographer_;
    base::android::ScopedJavaGlobalRef<jobject> j_object_;
    BeginFrameArgsGenerator begin_frame_args_generator_;
++
++  void ReadPopcanProperties(base::TimeTicks now);
++
++  int64_t popcan_display_id_ = kPopcanUnknownDisplay;
++  PopcanDisplayActivity popcan_activity_;
++  uint32_t popcan_active_serial_ = 0;
++  int popcan_fps_cap_ = 15;
++  base::TimeTicks last_property_poll_;
 +  base::TimeTicks last_emitted_frame_time_;
-+  base::TimeTicks last_prop_check_time_;
-+  int cached_fps_cap_ = 15;
-+  bool cached_idle_ = false;
 +  bool was_idle_ = false;
  };
  
  }  // namespace viz
+diff --git a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
+index 98475aa..7f848c2 100644
+--- a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
++++ b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.cc
+@@ -390,7 +390,7 @@ void RootCompositorFrameSinkImpl::SetDisplayColorSpaces(
+   display_->SetDisplayColorSpaces(display_color_spaces);
+ }
+ 
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
+ void RootCompositorFrameSinkImpl::SetVSyncDisplayID(int64_t display_id) {
+ #if BUILDFLAG(IS_MAC)
+   if (!is_external_begin_frame_source_mac_) {
+diff --git a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.h b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.h
+index f9dc494..a07b1d8 100644
+--- a/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.h
++++ b/components/viz/service/frame_sinks/root_compositor_frame_sink_impl.h
+@@ -80,7 +80,7 @@ class VIZ_SERVICE_EXPORT RootCompositorFrameSinkImpl
+   void SetDisplayColorMatrix(const gfx::Transform& color_matrix) override;
+   void SetDisplayColorSpaces(
+       const gfx::DisplayColorSpaces& display_color_spaces) override;
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
+   void SetVSyncDisplayID(int64_t display_id) override;
+ #endif
+   void SetOutputIsSecure(bool secure) override;
+diff --git a/content/browser/android/synchronous_compositor_host.cc b/content/browser/android/synchronous_compositor_host.cc
+index 847a79c..53a80d3 100644
+--- a/content/browser/android/synchronous_compositor_host.cc
++++ b/content/browser/android/synchronous_compositor_host.cc
+@@ -759,7 +759,7 @@ void SynchronousCompositorHost::OnBeginFrameSourcePausedChanged(bool paused) {
+ }
+ 
+ bool SynchronousCompositorHost::WantsAnimateOnlyBeginFrames() const {
+-  return false;
++  return true;
+ }
+ 
+ void SynchronousCompositorHost::SendBeginFramePaused() {
+diff --git a/content/browser/renderer_host/compositor_impl_android.cc b/content/browser/renderer_host/compositor_impl_android.cc
+index 97c3621..ea44eb3 100644
+--- a/content/browser/renderer_host/compositor_impl_android.cc
++++ b/content/browser/renderer_host/compositor_impl_android.cc
+@@ -44,6 +44,7 @@
+ #include "cc/trees/layer_tree_settings.h"
+ #include "components/input/utils.h"
+ #include "components/viz/common/features.h"
++#include "components/viz/common/frame_sinks/popcan_display_activity.h"
+ #include "components/viz/common/gpu/context_provider.h"
+ #include "components/viz/common/gpu/raster_context_provider.h"
+ #include "components/viz/common/quads/compositor_frame.h"
+@@ -285,6 +286,7 @@ void CompositorImpl::SetRootWindow(gfx::NativeWindow root_window) {
+   }
+   // Attach compositor after `LayerTreeHost` has been created.
+   root_window->AttachCompositor(this);
++  OnUpdateDisplayId();
+   OnUpdateOverlayTransform();
+   OnAdaptiveRefreshRateInfoChanged();
+   host_->SetRoot(root_window_->GetLayer());
+@@ -865,6 +867,7 @@ void CompositorImpl::InitializeVizLayerTreeFrameSink(
+ 
+   display_private_->SetSwapCompletionCallbackEnabled(
+       enable_swap_completion_callbacks_);
++  OnUpdateDisplayId();
+   display_private_->SetDisplayVisible(GetDisplayVisibility());
+   display_private_->Resize(size_);
+   display_private_->SetDisplayColorSpaces(display_color_spaces_);
+@@ -880,6 +883,32 @@ void CompositorImpl::InitializeVizLayerTreeFrameSink(
+   host_->SetFrameSink(std::move(frame_sink));
+ }
+ 
++void CompositorImpl::OnUpdateDisplayId() {
++  if (!display_private_) {
++    return;
++  }
++  display_private_->SetVSyncDisplayID(capture_limit_.IsRunning()
++                                          ? viz::kPopcanCapture
++                                          : root_window_->display_id());
++}
++
++base::ScopedClosureRunner CompositorImpl::WakeForCapture() {
++  ++captures_;
++  capture_limit_.Start(FROM_HERE, base::Seconds(10), this,
++                       &CompositorImpl::OnUpdateDisplayId);
++  OnUpdateDisplayId();
++  SetNeedsComposite();
++  return base::ScopedClosureRunner(base::BindOnce(
++      &CompositorImpl::OnCaptureDone, weak_factory_.GetWeakPtr()));
++}
++
++void CompositorImpl::OnCaptureDone() {
++  if (--captures_ == 0) {
++    capture_limit_.Stop();
++    OnUpdateDisplayId();
++  }
++}
++
+ viz::LocalSurfaceId CompositorImpl::GenerateLocalSurfaceId() {
+   local_surface_id_allocator_.GenerateId();
+   return local_surface_id_allocator_.GetCurrentLocalSurfaceId();
+diff --git a/content/browser/renderer_host/compositor_impl_android.h b/content/browser/renderer_host/compositor_impl_android.h
+index 3452fbc..359f753 100644
+--- a/content/browser/renderer_host/compositor_impl_android.h
++++ b/content/browser/renderer_host/compositor_impl_android.h
+@@ -11,10 +11,12 @@
+ 
+ #include "base/cancelable_callback.h"
+ #include "base/containers/flat_set.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/observer_list.h"
+ #include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "base/types/strong_alias.h"
+ #include "cc/paint/element_id.h"
+ #include "cc/slim/layer_tree.h"
+@@ -113,6 +115,10 @@ class CONTENT_EXPORT CompositorImpl : public Compositor,
+ 
+   scoped_refptr<viz::RasterContextProvider> GetRasterContextProvider();
+ 
++  // Draws as if somebody watched until the runner is gone, for a few seconds
++  // at most.
++  base::ScopedClosureRunner WakeForCapture();
++
+  private:
+   class AndroidHostDisplayClient;
+   class ScopedCachedBackBuffer;
+@@ -167,6 +173,7 @@ class CONTENT_EXPORT CompositorImpl : public Compositor,
+       const std::vector<float>& supported_refresh_rates) override;
+   void OnAdaptiveRefreshRateInfoChanged() override;
+   void OnUpdateOverlayTransform() override;
++  void OnUpdateDisplayId() override;
+   std::unique_ptr<ui::CompositorLock> GetCompositorLock(
+       base::TimeDelta timeout) override;
+   void PostRequestSuccessfulPresentationTimeForNextFrame(
+@@ -225,6 +232,7 @@ class CONTENT_EXPORT CompositorImpl : public Compositor,
+   void RemoveScopedKeepSurfaceAlive(
+       const PendingSurfaceCopyId& scoped_keep_surface_alive_id);
+   void UpdateDisplayVisibility();
++  void OnCaptureDone();
+ 
+   viz::FrameSinkId frame_sink_id_;
+   const bool is_offscreen_rendering_;
+@@ -305,6 +313,9 @@ class CONTENT_EXPORT CompositorImpl : public Compositor,
+                  std::unique_ptr<cc::slim::LayerTree::ScopedKeepSurfaceAlive>>
+       pending_surface_copies_;
+ 
++  int captures_ = 0;
++  base::OneShotTimer capture_limit_;
++
+   base::WeakPtrFactory<CompositorImpl> weak_factory_{this};
+ };
+ 
+diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
+index dffc929..a515844 100644
+--- a/content/browser/renderer_host/render_widget_host_impl.cc
++++ b/content/browser/renderer_host/render_widget_host_impl.cc
+@@ -175,8 +175,10 @@
+ #include "ui/snapshot/snapshot.h"
+ 
+ #if BUILDFLAG(IS_ANDROID)
++#include "content/browser/renderer_host/compositor_impl_android.h"
+ #include "content/browser/renderer_host/input/fling_scheduler_android.h"
+ #include "ui/android/view_android.h"
++#include "ui/android/window_android.h"
+ #endif
+ 
+ #if BUILDFLAG(IS_MAC)
+@@ -2399,6 +2401,17 @@ void RenderWidgetHostImpl::NotifyScreenInfoChanged(bool ignore_ack) {
+ void RenderWidgetHostImpl::GetSnapshotFromBrowser(
+     GetSnapshotFromBrowserCallback callback,
+     bool from_surface) {
++#if BUILDFLAG(IS_ANDROID)
++  gfx::NativeView native_view = view_ ? view_->GetNativeView() : nullptr;
++  ui::WindowAndroid* window =
++      native_view ? native_view->GetWindowAndroid() : nullptr;
++  if (window && window->GetCompositor()) {
++    callback =
++        std::move(callback).Then(base::OnceClosure(base::DoNothingWithBoundArgs(
++            static_cast<CompositorImpl*>(window->GetCompositor())
++                ->WakeForCapture())));
++  }
++#endif
+   int snapshot_id = next_browser_snapshot_id_++;
+   if (from_surface) {
+     pending_surface_browser_snapshots_.insert(
+diff --git a/content/renderer/render_thread_impl.cc b/content/renderer/render_thread_impl.cc
+index 820c133..093be54 100644
+--- a/content/renderer/render_thread_impl.cc
++++ b/content/renderer/render_thread_impl.cc
+@@ -595,8 +595,14 @@ void RenderThreadImpl::Init(
+ 
+   cc::SetClientNameForMetrics("Renderer");
+ 
++#if BUILDFLAG(IS_ANDROID)
++  // An animation handed to the compositor waits for a commit, and there is none
++  // while nobody watches the display.
++  is_threaded_animation_enabled_ = false;
++#else
+   is_threaded_animation_enabled_ =
+       !command_line.HasSwitch(switches::kDisableThreadedAnimation);
++#endif
+ 
+   is_elastic_overscroll_enabled_on_root_ =
+       switches::IsElasticOverscrollEnabledOnRoot();
+diff --git a/services/viz/privileged/mojom/compositing/display_private.mojom b/services/viz/privileged/mojom/compositing/display_private.mojom
+index 98ee808..910c2b7 100644
+--- a/services/viz/privileged/mojom/compositing/display_private.mojom
++++ b/services/viz/privileged/mojom/compositing/display_private.mojom
+@@ -60,7 +60,7 @@ interface DisplayPrivate {
+   SetOutputIsSecure(bool secure);
+ 
+   // Sets the display ID for GPU begin frame source.
+-  [EnableIf=is_mac|is_win]
++  [EnableIf=is_mac|is_win|is_android]
+   SetVSyncDisplayID(int64 display_id);
+ 
+   // Updates vsync parameters used to generate BeginFrames for this display.
+diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+index c2567e3..582b619 100644
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+@@ -1877,7 +1877,10 @@ void WebFrameWidgetImpl::SetBackgroundColor(SkColor color) {
+ }
+ 
+ void WebFrameWidgetImpl::SendEarlyFinalBeginMainFrame() {
++#if !BUILDFLAG(IS_ANDROID)
++  // Such a frame does not say whether somebody watches the display.
+   widget_base_->LayerTreeHost()->RequestImmediateBeginMainFrame();
++#endif
+ }
+ 
+ void WebFrameWidgetImpl::SetOverscrollBehavior(
+@@ -3325,6 +3328,21 @@ void WebFrameWidgetImpl::BeginMainFrame(const viz::BeginFrameArgs& args) {
+             ->GetScopedTimer(LocalFrameMetricsAggregator::kAnimate));
+   }
+ 
++  if (args.animate_only) {
++    // A view transition waits for a drawn frame, and there is none while nobody
++    // watches the display.
++    ForEachLocalFrameControlledByWidget(
++        LocalRootImpl()->GetFrame(), [](WebLocalFrameImpl* local_frame) {
++          ViewTransitionUtils::ForEachTransition(
++              *local_frame->GetFrame()->GetDocument(),
++              [](ViewTransition& transition) {
++                transition.SkipTransition(
++                    ViewTransition::PromiseResponse::kRejectInvalidState,
++                    ViewTransitionSkipReason::kDocumentHidden);
++              });
++        });
++  }
++
+   GetPage()->Animate(last_frame_time);
+   // Animate can cause the local frame to detach.
+   if (!LocalRootImpl()) {
+diff --git a/ui/android/java/src/org/chromium/ui/base/WindowAndroid.java b/ui/android/java/src/org/chromium/ui/base/WindowAndroid.java
+index 4c1b26d..15774b7 100644
+--- a/ui/android/java/src/org/chromium/ui/base/WindowAndroid.java
++++ b/ui/android/java/src/org/chromium/ui/base/WindowAndroid.java
+@@ -1487,6 +1487,7 @@ public class WindowAndroid
+             // so reset to no preference when not in focus.
+             doSetPreferredRefreshRate(0);
+         } else {
++            updateDisplayForContext();
+             doSetPreferredRefreshRate(mRefreshRate);
+         }
+     }
+@@ -1505,7 +1506,22 @@ public class WindowAndroid
+     private void updateDisplayForContext() {
+         Context context = mContextRef.get();
+         if (context == null) return;
+-        DisplayAndroid newDisplay = DisplayAndroid.getNonMultiDisplay(context);
++        setDisplay(context, DisplayAndroid.getNonMultiDisplay(context));
++    }
++
++    /** Refreshes the display from a view of this window. */
++    public void updateDisplayForView(View view) {
++        Context context = mContextRef.get();
++        Display display = view.getDisplay();
++        if (context == null
++                || display == null
++                || display.getDisplayId() == mDisplayAndroid.getDisplayId()) {
++            return;
++        }
++        setDisplay(context, DisplayAndroid.getForDisplay(display));
++    }
++
++    private void setDisplay(Context context, DisplayAndroid newDisplay) {
+         if (newDisplay != mDisplayAndroid) {
+             if (UiAndroidFeatureList.sConnectedDisplayDensityDebugLogs.isEnabled()) {
+                 Log.i(
+diff --git a/ui/android/java/src/org/chromium/ui/display/DisplayAndroid.java b/ui/android/java/src/org/chromium/ui/display/DisplayAndroid.java
+index d47d93f..b984187 100644
+--- a/ui/android/java/src/org/chromium/ui/display/DisplayAndroid.java
++++ b/ui/android/java/src/org/chromium/ui/display/DisplayAndroid.java
+@@ -153,6 +153,11 @@ public class DisplayAndroid {
+         return getManager().getDisplayAndroid(display);
+     }
+ 
++    /** Returns the display a view is on. */
++    public static DisplayAndroid getForDisplay(Display display) {
++        return getManager().getDisplayAndroid(display);
++    }
++
+     public static void setNonMultiDisplayForTesting(DisplayAndroid display) {
+         sNonMultiDisplayForTesting = display;
+         ResettersForTesting.register(() -> sNonMultiDisplayForTesting = null);
+diff --git a/ui/android/window_android.cc b/ui/android/window_android.cc
+index 0870854..812c826 100644
+--- a/ui/android/window_android.cc
++++ b/ui/android/window_android.cc
+@@ -238,6 +238,9 @@ void WindowAndroid::OnUpdateRefreshRate(JNIEnv* env, float refresh_rate) {
+ 
+ void WindowAndroid::OnUpdateDisplayId(JNIEnv* env, int display_id) {
+   display_id_ = display_id;
++  if (compositor_) {
++    compositor_->OnUpdateDisplayId();
++  }
+ }
+ 
+ void WindowAndroid::OnSupportedRefreshRatesUpdated(
+diff --git a/ui/android/window_android_compositor.h b/ui/android/window_android_compositor.h
+index b7beeb3..f9a9fad 100644
+--- a/ui/android/window_android_compositor.h
++++ b/ui/android/window_android_compositor.h
+@@ -59,6 +59,7 @@ class UI_ANDROID_EXPORT WindowAndroidCompositor {
+   virtual std::unique_ptr<ui::CompositorLock> GetCompositorLock(
+       base::TimeDelta timeout) = 0;
+   virtual void OnUpdateOverlayTransform() = 0;
++  virtual void OnUpdateDisplayId() {}
+   // This parallels
+   // ui::Compositor::RequestSuccessfulPresentationTimeForNextFrame, which while
+   // defined in ui is only implemented within content/browser/renderer_host

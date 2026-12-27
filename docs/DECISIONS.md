@@ -136,3 +136,21 @@ The build runs scripts and compilers from Chromium, `depot_tools` and hundreds o
 - `sccache` is downloaded by `scripts/sccache.sh` and refused unless its SHA-256 is the pinned one. A copy installed on a runner is not used.
 - Only releases use the shared cache, under the prefix `release/<arch>`: other runs get no cache key and no self-hosted runner, whose disk would keep a cache between runs. They always run on `ubuntu-24.04`, whatever the `runner` input says.
 - The jobs that name the signing key use the environment `release`, so the key can move from the repository's secrets to that environment without a change here.
+
+## 22. Drawing per display (2026-12-27)
+
+Supersedes Decision 4 where it reads one idle flag for the whole phone.
+
+One stream of display 0 used to keep the pages of every other display drawing. `patches/03-render-fps-cap-and-idle.patch` decides per display:
+
+- The hardware composer writes `debug.popcan.hwc.active`: the ids of the watched or boosted displays (`0,71`), `-` for none, `*` for all. A list that cannot be read means all, and so does a page whose display is unknown: a page that draws for nobody is cheaper than a frozen page in front of a person. Without the property the browser reads `debug.popcan.hwc.idle` as before, for the phone as a whole.
+- The browser looks at the serial of the property at every VSync, so the next VSync after a change already counts. The other properties are read every 250 ms.
+- A page nobody watches gets an `animate_only` frame every 250 ms: scripts, layout and `requestAnimationFrame` run, nothing is drawn.
+- Chromium tells the frame source the display of each window, also when the window moves. The window looks again when it gets the focus, because a move between two displays of one size need not come with a new configuration or a resume. A WebView asks its own view for the display at each frame, because an app may create it with a context that knows no display. All WebViews of a process share one clock, which runs at the full rate while any display is active; each view then drops the frames it does not need. Upstream withholds `animate_only` frames from WebViews; here they get them, or a WebView nobody watches would run no `requestAnimationFrame` and no layout.
+- `Page.captureScreenshot` makes its page count as watched, without the frame cap, until the picture is there and for 10 seconds at most. In a WebView it holds nothing: the view counts as watched while it is captured, and the next VSync is not skipped.
+- CSS animations and transitions no longer run on the compositor, for all pages (what `--disable-threaded-animation` does). Handed to the compositor, they wait for a commit, which never comes while nobody watches, so `transitionend` never fired and dialogs that wait for it hung. Per display is not possible: the switch is read once per renderer. The price is that these animations share the main thread with the scripts of a watched page.
+- View transitions (`document.startViewTransition`, `@view-transition`) wait for a drawn frame too. An `animate_only` frame ends them at once with `InvalidStateError`, as Chromium does for a hidden page: the page changes without the animation. On Android the last frame of the page before a navigation is no longer hurried.
+- A source of frames slower than 4 a second is not slowed further as one that draws nothing, or such a page got one frame a second.
+- Android tells an app of a move between two displays of one size through hidden methods only, and the layout after it may still see the old display (2 of 20 moves). So a window in front looks at its display twice a second, and a moved one draws within that time.
+
+The parsing of the list lives in files of its own with unit tests, so patches may create files again (Decision 20 had removed that from `browserctl`): `verify-upstream` checks that such a file does not exist upstream.

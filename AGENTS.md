@@ -11,7 +11,7 @@ Status: repository structure, recipe checker (`browserctl`), build scripts, hard
 - `cmd/browserctl`: CLI composition root checking recipe invariants locally (`check-recipe`), A1 policy names against policy metadata (`check-policies`), picking the release tag (`release-tag`), and patches against upstream Chromium tags (`verify-upstream`)
 - `internal/recipe`: pure parsers and validators for ChromiumDash metadata, GitHub release metadata, `args.gn`, and unified diff patches
 - `VERSION`: the recipe line `MAJOR.MINOR` of release tags `v<MAJOR>.<MINOR>.<PATCH>` (docs/DECISIONS.md 18); bump it by hand to re-ship a recipe change for an already released Chromium version
-- `patches/`: ordered Chromium source patches (`01-*.patch` .. `06-*.patch`) applied on top of clean upstream release tags
+- `patches/`: ordered Chromium source patches (`NN-*.patch`) applied on top of clean upstream release tags
 - `scripts/`: Android Chromium fetch, patch, build, package, and signing scripts; `check-cla.sh`, `check-fast.sh`, `fuzz.sh`, and `siblings-refs.sh` are synced from formula
 - `docs/`: repository documents (`RULES.md`, `PLAN.md`, `ARCHITECTURE.md`, `DECISIONS.md`, `QUESTIONS.md`)
 
