@@ -100,7 +100,7 @@ var requiredArgsGN = [][2]string{
 	{"enable_libaom", "false"},
 	{"media_use_openh264", "false"},
 	{"rtc_use_h264", "false"},
-	{"enable_printing", "false"},
+	{"enable_printing", "true"},
 	{"enable_pdf", "false"},
 	{"enable_vr", "false"},
 	{"enable_arcore", "false"},

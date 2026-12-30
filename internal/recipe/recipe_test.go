@@ -53,7 +53,7 @@ enable_dav1d_decoder = true
 enable_libaom = false
 media_use_openh264 = false
 rtc_use_h264 = false
-enable_printing = false
+enable_printing = true
 enable_pdf = false
 enable_vr = false
 enable_arcore = false
@@ -80,6 +80,11 @@ EOF
 	asserts := strings.Replace(string(args), "enable_java_asserts = false\n", "", 1)
 	if err := ValidateArgsGN([]byte(asserts)); err == nil {
 		t.Fatal("expected ValidateArgsGN to require enable_java_asserts = false")
+	}
+
+	noPrinting := strings.Replace(string(args), "enable_printing = true", "enable_printing = false", 1)
+	if err := ValidateArgsGN([]byte(noPrinting)); err == nil {
+		t.Fatal("expected ValidateArgsGN to require enable_printing = true")
 	}
 
 	noPseudo := strings.Replace(string(args), "enable_pseudolocales = false\n", "", 1)
