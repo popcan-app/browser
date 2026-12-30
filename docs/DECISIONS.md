@@ -216,3 +216,18 @@ A caller that hangs up does not stop the deletion. The check of the name has a u
 ## 27. Java asserts are off (2026-12-27)
 
 Chromium turns them on in every build that is not official, and ours is not (`is_official_build = false`), also with `dcheck_always_on = false`. On a phone one of them ended the whole browser with every session. `enable_java_asserts = false` is part of the recipe now, and the recipe test asks for it.
+
+## 28. Pages can be printed (2026-12-30)
+
+Supersedes the `enable_printing = false` part of Decision 2.
+
+Apps print by a WebView: they hand `createPrintDocumentAdapter` to Android's print service. Built without printing, WebView answers every such job with a failure, and Chromium has no Print in its share sheet and ignores `window.print()`. `enable_printing = true` is part of the recipe now, and the recipe test asks for it.
+
+- **One argument is enough.** On Android `printing/buildflags/buildflags.gni` leaves the rest off: no print preview, no CUPS, no printing in a process of its own. Android's print service brings the paper and the file, the page is laid out by Blink and written as a PDF by Skia.
+- **`enable_pdf` stays `false`.** Only print preview and Windows need PDFium. With both values as above this is what Chromium builds for Android by default, so it is the combination upstream tests.
+- **Cost.** Chromium compiles 82 more objects and WebView 58, about 0.7 MB and 0.6 MB of code before the linker drops what is unused, in packages of about 300 MB and 170 MB. The time of a build does not change noticeably.
+- **Licences.** The new code is Chromium's and Skia's. HarfBuzz, which cuts the fonts, zlib and the JPEG encoder were in both packages before. The lists of notices in the packages are made by the build, and `NOTICE` stays as it is.
+- **Patches.** None touches printing. `06-skia-android-ndk-icu-link.patch` changes the same `skia/BUILD.gn` in another place.
+- **`window.print()`** works in Chromium. In a WebView it does nothing, as upstream: the app has to print.
+
+Checked with Chromium 160.0.8195.60: `gn gen` for both architectures, `gn check` of the printing targets, and for `x86_64` the compilation of every object that is new, of every C++ file that asks for the flag and of the Java code of both packages. Not proven before the first release: the linked libraries, their real size, and a printed page on a phone.
